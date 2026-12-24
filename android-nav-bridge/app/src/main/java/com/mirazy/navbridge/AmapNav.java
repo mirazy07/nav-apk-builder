@@ -121,6 +121,7 @@ public class AmapNav {
     /** mode: bike / car / walk。终点坐标传 GCJ-02（高德 POI 坐标），起点传 GPS WGS84 */
     public static RoutePlan planRoute(String key, String mode, double oLatWgs, double oLonWgs,
                                       double dLonGcj, double dLatGcj, String destLabel) throws Exception {
+        if ("motor".equals(mode)) return planMotorWeb(oLatWgs, oLonWgs, dLonGcj, dLatGcj, destLabel);
         double[] oGcj = ChinaCoord.wgsToGcj(oLonWgs, oLatWgs);
         String origin = String.format(Locale.US, "%.6f,%.6f", oGcj[0], oGcj[1]);
         String dest = String.format(Locale.US, "%.6f,%.6f", dLonGcj, dLatGcj);
@@ -216,6 +217,125 @@ public class AmapNav {
             }
         }
 
+        int n = allPts.size();
+        rp.lons = new double[n];
+        rp.lats = new double[n];
+        rp.cum = new double[n];
+        double mLon = 111320.0 * Math.cos(Math.toRadians(allPts.get(0)[1]));
+        for (int i = 0; i < n; i++) {
+            rp.lons[i] = allPts.get(i)[0];
+            rp.lats[i] = allPts.get(i)[1];
+            if (i > 0) {
+                rp.cum[i] = rp.cum[i - 1] + Math.hypot((rp.lons[i] - rp.lons[i - 1]) * mLon, (rp.lats[i] - rp.lats[i - 1]) * 110574.0);
+            }
+        }
+        rp.totalM = rp.cum[n - 1];
+        for (StepInfo st : rp.steps) {
+            int idx = (int) Math.round(-st.endM);
+            if (idx < 0) idx = 0;
+            if (idx >= n) idx = n - 1;
+            st.endM = rp.cum[idx];
+        }
+        if (rp.steps.size() > 0) rp.steps.get(rp.steps.size() - 1).endM = rp.totalM;
+        if (rp.totalDurS <= 0) rp.totalDurS = (int) Math.max(60, rp.totalM / 5.0);
+        return rp;
+    }
+
+    /**
+     * 借鉴开源 MotoNav WebMotorRoute 的高德网页摩托车算路（免 Key，真摩托路线规避禁摩/高架）。
+     * 接口：https://amap-pc-ssr.amap.com/ssr/api/getMotorRoutePlan?fromX=lon&fromY=lat&toX=lon&toY=lat
+     * 坐标进出均为 GCJ-02，内部统一经 appendPolyline 转为 WGS84 供 GPS 推进器使用。
+     */
+    public static RoutePlan planMotorWeb(double oLatWgs, double oLonWgs,
+                                         double dLonGcj, double dLatGcj, String destLabel) throws Exception {
+        double[] oGcj = ChinaCoord.wgsToGcj(oLonWgs, oLatWgs);
+        String url = String.format(Locale.US,
+                "https://amap-pc-ssr.amap.com/ssr/api/getMotorRoutePlan?fromX=%.6f&fromY=%.6f&toX=%.6f&toY=%.6f",
+                oGcj[0], oGcj[1], dLonGcj, dLatGcj);
+        HttpURLConnection c = null;
+        byte[] raw;
+        try {
+            c = (HttpURLConnection) new URL(url).openConnection();
+            c.setConnectTimeout(15000);
+            c.setReadTimeout(20000);
+            c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36");
+            c.setRequestProperty("Referer", "https://www.amap.com/");
+            int code = c.getResponseCode();
+            if (code == 401 || code == 403) throw new Exception("高德网页摩托算路要求登录或验证(HTTP " + code + ")");
+            if (code != 200) throw new Exception("高德网页摩托算路 HTTP " + code);
+            InputStream in = c.getInputStream();
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int r;
+            while ((r = in.read(buf)) != -1) bos.write(buf, 0, r);
+            in.close();
+            raw = bos.toByteArray();
+        } finally {
+            if (c != null) c.disconnect();
+        }
+        JSONObject root = new JSONObject(new String(raw, StandardCharsets.UTF_8));
+        if (root.optInt("code", 0) != 1) {
+            throw new Exception("网页摩托算路失败：" + root.optString("message", "返回验证页或服务异常"));
+        }
+        JSONArray paths = root.optJSONArray("data");
+        if (paths == null || paths.length() == 0) throw new Exception("网页摩托算路未返回路线");
+        JSONObject path0 = paths.getJSONObject(0);
+
+        RoutePlan rp = new RoutePlan();
+        rp.mode = "motor";
+        rp.name = destLabel != null && destLabel.length() > 0 ? destLabel : "摩托车目的地";
+        JSONObject pcost = path0.optJSONObject("cost");
+        rp.totalDurS = pcost != null ? pcost.optInt("duration", 0) : 0;
+
+        JSONArray stepsArr = path0.optJSONArray("steps");
+        List<double[]> allPts = new ArrayList<>();
+        if (stepsArr != null) {
+            for (int i = 0; i < stepsArr.length(); i++) {
+                JSONObject so = stepsArr.optJSONObject(i);
+                if (so == null) continue;
+                int before = allPts.size();
+                appendPolyline(allPts, so.optString("polyline", ""));
+                int lastIdx = allPts.size() - 1;
+
+                StepInfo st = new StepInfo();
+                JSONObject navi = so.optJSONObject("navi");
+                String action = navi != null ? navi.optString("action", "") : "";
+                String inst = so.optString("instruction", "");
+                String combined = action + " " + inst;
+                if (combined.contains("掉头") || combined.contains("调头")) st.turnType = 3;
+                else if (combined.contains("左转") || combined.contains("左前") || combined.contains("靠左")) st.turnType = 1;
+                else if (combined.contains("右转") || combined.contains("右前") || combined.contains("靠右")) st.turnType = 2;
+                else st.turnType = 0;
+
+                String road = so.optString("road_name", "");
+                if (road.length() == 0) {
+                    int pEnter = inst.indexOf("进入");
+                    if (pEnter >= 0) {
+                        String after = inst.substring(pEnter + 2).replaceAll("[，,。;；\\s].*$", "");
+                        if (after.length() >= 2 && after.length() <= 14) road = after;
+                    } else {
+                        int pAlong = inst.indexOf("沿");
+                        if (pAlong >= 0) {
+                            String after = inst.substring(pAlong + 1).replaceAll("向.*$", "").replaceAll("[，,。;；\\s].*$", "");
+                            if (after.length() >= 2 && after.length() <= 14) road = after;
+                        }
+                    }
+                }
+                st.road = road;
+                st.endM = -Math.max(0, lastIdx);
+                if (i == stepsArr.length() - 1 && st.turnType == 0) st.turnType = 4;
+                rp.steps.add(st);
+                if (lastIdx < before) st.endM = -Math.max(0, before - 1);
+            }
+        }
+        if (allPts.size() < 2) {
+            allPts.clear();
+            allPts.add(new double[]{oLonWgs, oLatWgs});
+            allPts.add(ChinaCoord.gcjToWgs(dLonGcj, dLatGcj));
+            if (rp.steps.isEmpty()) {
+                StepInfo st = new StepInfo(); st.turnType = 4; st.endM = 0; rp.steps.add(st);
+            }
+        }
         int n = allPts.size();
         rp.lons = new double[n];
         rp.lats = new double[n];

@@ -55,7 +55,14 @@ public class MediaBridge {
             PlaybackState st = best.getPlaybackState();
             String title = md != null ? text(md, MediaMetadata.METADATA_KEY_TITLE) : "";
             String artist = md != null ? text(md, MediaMetadata.METADATA_KEY_ARTIST) : "";
-            String lyric = md != null ? text(md, "lyric") : "";
+            String lyric = "";
+            if (md != null) {
+                for (String k : new String[]{"lyric", "android.media.metadata.LYRICS", "lyrics", "LRC"}) {
+                    lyric = text(md, k);
+                    if (lyric != null && lyric.trim().length() > 0) { lyric = lyric.trim(); break; }
+                    lyric = "";
+                }
+            }
             Bitmap cover = null;
             if (md != null) {
                 cover = md.getBitmap(MediaMetadata.METADATA_KEY_ART);

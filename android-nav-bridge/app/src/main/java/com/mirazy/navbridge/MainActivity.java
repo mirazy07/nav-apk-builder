@@ -51,7 +51,7 @@ public class MainActivity extends Activity {
     private EditText ipInput, keyInput, destInput;
     private LinearLayout poisBox;
     private TextView statusText, selectedPoiText;
-    private Button btnBle, btnWifi, btnBike, btnCar, btnWalk;
+    private Button btnBle, btnWifi, btnBike, btnCar, btnWalk, btnMotor;
 
     private String mode = "bike";
     private AmapNav.Poi selectedPoi = null;
@@ -196,14 +196,17 @@ public class MainActivity extends Activity {
         btnBike = mkBtn("骑行/电动车", Color.rgb(44, 62, 90), 14);
         btnCar = mkBtn("驾车", Color.rgb(44, 62, 90), 14);
         btnWalk = mkBtn("步行", Color.rgb(44, 62, 90), 14);
+        btnMotor = mkBtn("摩托·网页", Color.rgb(44, 62, 90), 14);
         mRow.addView(btnBike, weightLp());
         mRow.addView(btnCar, weightLp());
         mRow.addView(btnWalk, weightLp());
+        mRow.addView(btnMotor, weightLp());
         root.addView(mRow);
         refreshModeButtons();
         btnBike.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { setMode("bike"); } });
         btnCar.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { setMode("car"); } });
         btnWalk.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { setMode("walk"); } });
+        btnMotor.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { setMode("motor"); } });
 
         LinearLayout dRow = new LinearLayout(this);
         dRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -335,6 +338,7 @@ public class MainActivity extends Activity {
         recolorButton(btnBike, "骑行/电动车", "bike".equals(mode) ? Color.rgb(26, 127, 75) : Color.rgb(90, 100, 115));
         recolorButton(btnCar, "驾车", "car".equals(mode) ? Color.rgb(26, 127, 75) : Color.rgb(90, 100, 115));
         recolorButton(btnWalk, "步行", "walk".equals(mode) ? Color.rgb(26, 127, 75) : Color.rgb(90, 100, 115));
+        if (btnMotor != null) recolorButton(btnMotor, "摩托·网页", "motor".equals(mode) ? Color.rgb(26, 127, 75) : Color.rgb(90, 100, 115));
     }
 
     private int dp(int v) {
@@ -617,7 +621,9 @@ public class MainActivity extends Activity {
         if (busy) return;
         final String key = keyInput.getText().toString().trim();
         final String destText = destInput.getText().toString().trim();
-        if (key.length() == 0) { toast("请先填写高德「Web服务」Key"); return; }
+        boolean motorNoKey = "motor".equals(mode) && key.length() == 0
+                && (parseLonLat(destText) != null || shareRoute != null);
+        if (key.length() == 0 && !motorNoKey) { toast("请先填写高德「Web服务」Key（摩托·网页模式直接填“经度,纬度”可免 Key）"); return; }
         if (selectedPoi == null && destText.length() == 0) { toast("请先输入目的地"); return; }
 
         sp.edit().putString("amap_key", key).apply();
@@ -677,7 +683,7 @@ public class MainActivity extends Activity {
                     java.util.List<String> modeList = new java.util.ArrayList<String>();
                     modeList.add(shareRoute != null ? shareRoute.mode : mode);
                     if (shareRoute == null) {
-                        for (String m : new String[]{"bike", "walk", "car"}) {
+                        for (String m : ("motor".equals(mode) ? new String[]{"car", "bike", "walk"} : new String[]{"bike", "walk", "car"})) {
                             if (!modeList.contains(m)) modeList.add(m);
                         }
                     }
@@ -695,6 +701,7 @@ public class MainActivity extends Activity {
                             continue;
                         }
                         for (String m : modeList) {
+                            if (key.length() == 0 && !"motor".equals(m)) continue;
                             try {
                                 NavStore.lastAmapMsg = "起点(" + on + ") " + String.format(java.util.Locale.US, "%.4f, %.4f", o[0], o[1])
                                         + " → 终点「" + dName + "」，请求高德" + m + "路线中…";
