@@ -86,6 +86,12 @@ public class BridgeService extends Service {
     private JSONArray smoothRoadsJson = new JSONArray();
     private int smoothRemM = 0, smoothRemS = 0, smoothProgress = 0, smoothEtaH = -1, smoothEtaM = -1;
     private String lastMusicSig = null;
+    private String lastMusicSongKey = null;
+    private Bitmap lastCoverSrc = null;
+    private String lastCoverKey = "";
+    private byte[] cachedCover565 = null;
+    private boolean coverSentForSong = false;
+    private boolean bleMusicSessionActive = false;
 
     private final LocationListener locListener = new LocationListener() {
         @Override public void onLocationChanged(Location loc) {
@@ -383,17 +389,42 @@ public class BridgeService extends Service {
         lastFullTickMs = now;
         tickCounter++;
 
-        // 1Hz 读取系统媒体会话；歌曲/播放状态变化时经 BLE 下发音乐页（封面仅在切歌时重传）
+        // 1Hz 读取系统媒体会话；歌曲/播放状态变化时经 BLE 下发音乐页（封面仅切歌/封面晚到/重连时发一次，歌词轻量帧保留封面）
         MediaBridge.refresh(this, new android.content.ComponentName(this, NavNotificationListener.class));
-        String msig = NavStore.musicTitle + "|" + NavStore.musicArtist + "|"
-                + NavStore.musicPlaying + "|" + NavStore.musicLyric;
-        if (bleClient != null && bleClient.isReady() && !msig.equals(lastMusicSig)) {
-            lastMusicSig = msig;
-            try {
-                byte[] mp = BleProtocol.packMusic(NavStore.musicTitle, NavStore.musicArtist,
-                        NavStore.musicLyric, NavStore.musicPlaying, NavStore.musicCover);
-                bleClient.sendMusic(mp);
-            } catch (Throwable ignored) {}
+        boolean bleReady = (bleClient != null && bleClient.isReady());
+        if (!bleReady) {
+            bleMusicSessionActive = false;
+            coverSentForSong = false;
+        } else {
+            String songKey = NavStore.musicTitle + "|" + NavStore.musicArtist;
+            if (!songKey.equals(lastCoverKey) || NavStore.musicCover != lastCoverSrc) {
+                boolean newSong = !songKey.equals(lastCoverKey);
+                lastCoverKey = songKey;
+                lastCoverSrc = NavStore.musicCover;
+                cachedCover565 = BleProtocol.encodeCover565(NavStore.musicCover);
+                if (newSong) coverSentForSong = false;
+            }
+            String msig = songKey + "|" + NavStore.musicPlaying + "|" + NavStore.musicLyric
+                    + "|" + (cachedCover565 != null ? "c1" : "c0");
+            boolean songChanged = !songKey.equals(lastMusicSongKey);
+            boolean needSend = !msig.equals(lastMusicSig) || !bleMusicSessionActive || (songChanged && bleReady);
+            if (needSend && (NavStore.musicTitle.length() > 0 || bleMusicSessionActive)) {
+                boolean wantCover = !NavStore.musicTitle.isEmpty()
+                        && (songChanged || !coverSentForSong || !bleMusicSessionActive)
+                        && cachedCover565 != null;
+                try {
+                    byte[] mp = BleProtocol.packMusic565(NavStore.musicTitle, NavStore.musicArtist,
+                            NavStore.musicLyric, NavStore.musicPlaying, wantCover ? cachedCover565 : null);
+                    bleClient.sendMusic(mp);
+                    lastMusicSig = msig;
+                    lastMusicSongKey = songKey;
+                    bleMusicSessionActive = true;
+                    if (wantCover) coverSentForSong = true;
+                } catch (Throwable ignored) {}
+            } else if (NavStore.musicTitle.length() == 0 && !bleMusicSessionActive) {
+                lastMusicSig = msig;
+                lastMusicSongKey = songKey;
+            }
         }
 
         AmapNav.Tracker trTemp = currentTracker;

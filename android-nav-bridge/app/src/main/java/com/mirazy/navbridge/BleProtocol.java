@@ -189,13 +189,41 @@ public class BleProtocol {
         return b;
     }
 
+    /** 把 Bitmap 预编码为 64x64 RGB565（8192 字节），避免每次歌词刷新重复缩放像素 */
+    public static byte[] encodeCover565(Bitmap cover) {
+        if (cover == null) return null;
+        try {
+            Bitmap scaled = Bitmap.createScaledBitmap(cover, 64, 64, true);
+            int[] px = new int[64 * 64];
+            scaled.getPixels(px, 0, 64, 0, 0, 64, 64);
+            byte[] out = new byte[64 * 64 * 2];
+            for (int i = 0; i < px.length; i++) {
+                int c = px[i];
+                int r = (c >> 16) & 0xff, g = (c >> 8) & 0xff, b = c & 0xff;
+                int v = ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3);
+                out[i * 2] = (byte) (v & 0xff);
+                out[i * 2 + 1] = (byte) ((v >> 8) & 0xff);
+            }
+            if (scaled != cover) scaled.recycle();
+            return out;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
     /** 音乐信息：[ver, flags, title_len u16, artist_len u16, lyric_len u16] + 文本 + 可选 64x64 RGB565 封面 */
     public static byte[] packMusic(String title, String artist, String lyric,
                                    boolean playing, Bitmap cover) {
+        return packMusic565(title, artist, lyric, playing, encodeCover565(cover));
+    }
+
+    /** 直接使用预编码封面字节；cover565 为 null 时不带封面（固件端同歌名保留旧封面） */
+    public static byte[] packMusic565(String title, String artist, String lyric,
+                                      boolean playing, byte[] cover565) {
         byte[] tb = truncUtf8(title, 80);
         byte[] ab = truncUtf8(artist, 60);
         byte[] lb = truncUtf8(lyric, 120);
-        boolean hasCover = cover != null;
+        boolean hasCover = cover565 != null && cover565.length == 64 * 64 * 2;
         byte[] p = new byte[8 + tb.length + ab.length + lb.length + (hasCover ? 64 * 64 * 2 : 0)];
         p[0] = 1;
         p[1] = (byte) ((playing ? 1 : 0) | (hasCover ? 2 : 0) | (lb.length > 0 ? 4 : 0));
@@ -207,17 +235,7 @@ public class BleProtocol {
         System.arraycopy(ab, 0, p, off, ab.length); off += ab.length;
         System.arraycopy(lb, 0, p, off, lb.length); off += lb.length;
         if (hasCover) {
-            Bitmap scaled = Bitmap.createScaledBitmap(cover, 64, 64, true);
-            int[] px = new int[64 * 64];
-            scaled.getPixels(px, 0, 64, 0, 0, 64, 64);
-            for (int i = 0; i < px.length; i++) {
-                int c = px[i];
-                int r = (c >> 16) & 0xff, g = (c >> 8) & 0xff, b = c & 0xff;
-                int v = ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3);
-                p[off + i * 2] = (byte) (v & 0xff);
-                p[off + i * 2 + 1] = (byte) ((v >> 8) & 0xff);
-            }
-            if (scaled != cover) scaled.recycle();
+            System.arraycopy(cover565, 0, p, off, cover565.length);
         }
         return p;
     }
