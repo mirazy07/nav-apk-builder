@@ -415,6 +415,24 @@ public class BleClient {
         });
     }
 
+    public void sendMusic(final byte[] payload) {
+        if (!isReady()) return;
+        ioExec.execute(new Runnable() {
+            @Override public void run() {
+                synchronized (BleClient.this) {
+                    if (!servicesReady) return;
+                    java.util.Iterator<byte[]> it = writeQueue.iterator();
+                    while (it.hasNext()) {
+                        byte[] f = it.next();
+                        if (f != null && f.length >= 3 && f[2] == BleProtocol.TYPE_MUSIC) it.remove();
+                    }
+                    enqueueFramesLocked(BleProtocol.TYPE_MUSIC, payload);
+                    pumpWrites();
+                }
+            }
+        });
+    }
+
     public void sendSnapshot(byte[] payload) {
         if (!isReady()) return;
         ioExec.execute(new Runnable() {
@@ -569,6 +587,10 @@ public class BleClient {
             NavStore.bleLastHbTs = System.currentTimeMillis();
             NavStore.bleConnected = true;
             NavStore.bleStatus = "副屏已连接 · MTU " + mtu + " · 心跳正常";
+        } else if (type == BleProtocol.TYPE_MUSIC_CMD && len >= 1) {
+            MediaBridge.sendCommand(ctx,
+                    new android.content.ComponentName(ctx, NavNotificationListener.class),
+                    payload[0] & 0xff);
         }
     }
 }

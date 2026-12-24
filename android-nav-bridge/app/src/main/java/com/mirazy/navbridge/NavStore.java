@@ -2,7 +2,7 @@ package com.mirazy.navbridge;
 
 /** 跨服务共享的最新状态（内存 volatile） */
 public class NavStore {
-    public static final String APP_VER = "2.8";
+    public static final String APP_VER = "3.0";
 
     // 保留兼容字段（旧解析类引用，v2.0 主流程不依赖通知）
     public static volatile NavParser.Result latestNav = null;
@@ -47,6 +47,14 @@ public class NavStore {
 
     public static volatile String lastAmapMsg = "高德接口：未请求";
     public static volatile String phoneIpv4 = "";
+
+    // 当前媒体播放信息（由 MediaBridge 从系统 MediaSession 读取）
+    public static volatile String musicTitle = "";
+    public static volatile String musicArtist = "";
+    public static volatile String musicLyric = "";
+    public static volatile boolean musicPlaying = false;
+    public static volatile android.graphics.Bitmap musicCover = null;
+    public static volatile long musicTs = 0L;
 
     // 测试模式截止时间（由电脑测试或内部调用使用）
     public static volatile long testModeUntil = 0L;

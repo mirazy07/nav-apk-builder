@@ -85,6 +85,7 @@ public class BridgeService extends Service {
     private int smoothRoutePairs = 0;
     private JSONArray smoothRoadsJson = new JSONArray();
     private int smoothRemM = 0, smoothRemS = 0, smoothProgress = 0, smoothEtaH = -1, smoothEtaM = -1;
+    private String lastMusicSig = null;
 
     private final LocationListener locListener = new LocationListener() {
         @Override public void onLocationChanged(Location loc) {
@@ -315,6 +316,19 @@ public class BridgeService extends Service {
         }
         lastFullTickMs = now;
         tickCounter++;
+
+        // 1Hz 读取系统媒体会话；歌曲/播放状态变化时经 BLE 下发音乐页（封面仅在切歌时重传）
+        MediaBridge.refresh(this, new android.content.ComponentName(this, NavNotificationListener.class));
+        String msig = NavStore.musicTitle + "|" + NavStore.musicArtist + "|"
+                + NavStore.musicPlaying + "|" + NavStore.musicLyric;
+        if (bleClient != null && bleClient.isReady() && !msig.equals(lastMusicSig)) {
+            lastMusicSig = msig;
+            try {
+                byte[] mp = BleProtocol.packMusic(NavStore.musicTitle, NavStore.musicArtist,
+                        NavStore.musicLyric, NavStore.musicPlaying, NavStore.musicCover);
+                bleClient.sendMusic(mp);
+            } catch (Throwable ignored) {}
+        }
 
         AmapNav.Tracker trTemp = currentTracker;
         final double tLat = NavStore.hasGps ? NavStore.lat : (trTemp != null && trTemp.plan != null && trTemp.plan.lats.length > 0 ? trTemp.plan.lats[0] : 0);

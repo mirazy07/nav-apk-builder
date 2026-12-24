@@ -1,5 +1,6 @@
 package com.mirazy.navbridge;
 
+import android.graphics.Bitmap;
 import org.json.JSONArray;
 
 import java.io.ByteArrayOutputStream;
@@ -18,6 +19,8 @@ public class BleProtocol {
     public static final byte TYPE_SNAP = 0x10;
     public static final byte TYPE_ROUTE= 0x11;
     public static final byte TYPE_MAP  = 0x14;
+    public static final byte TYPE_MUSIC = 0x15;   // 手机 -> 副屏：歌曲信息/封面/歌词
+    public static final byte TYPE_MUSIC_CMD = 0x15; // 副屏 -> 手机：播放控制 1=上一曲 2=播放/暂停 3=下一曲
 
     public static int crc16(byte[] data, int off, int len) {
         int crc = 0xFFFF;
@@ -173,5 +176,49 @@ public class BleProtocol {
         byte[] bb = body.toByteArray();
         bos.write(bb, 0, bb.length);
         return bos.toByteArray();
+    }
+
+    private static byte[] truncUtf8(String s, int maxBytes) {
+        if (s == null || s.length() == 0) return new byte[0];
+        byte[] b = s.getBytes(StandardCharsets.UTF_8);
+        int cut = s.length();
+        while (b.length > maxBytes && cut > 0) {
+            cut--;
+            b = s.substring(0, cut).getBytes(StandardCharsets.UTF_8);
+        }
+        return b;
+    }
+
+    /** 音乐信息：[ver, flags, title_len u16, artist_len u16, lyric_len u16] + 文本 + 可选 64x64 RGB565 封面 */
+    public static byte[] packMusic(String title, String artist, String lyric,
+                                   boolean playing, Bitmap cover) {
+        byte[] tb = truncUtf8(title, 80);
+        byte[] ab = truncUtf8(artist, 60);
+        byte[] lb = truncUtf8(lyric, 120);
+        boolean hasCover = cover != null;
+        byte[] p = new byte[8 + tb.length + ab.length + lb.length + (hasCover ? 64 * 64 * 2 : 0)];
+        p[0] = 1;
+        p[1] = (byte) ((playing ? 1 : 0) | (hasCover ? 2 : 0) | (lb.length > 0 ? 4 : 0));
+        putU16(p, 2, tb.length);
+        putU16(p, 4, ab.length);
+        putU16(p, 6, lb.length);
+        int off = 8;
+        System.arraycopy(tb, 0, p, off, tb.length); off += tb.length;
+        System.arraycopy(ab, 0, p, off, ab.length); off += ab.length;
+        System.arraycopy(lb, 0, p, off, lb.length); off += lb.length;
+        if (hasCover) {
+            Bitmap scaled = Bitmap.createScaledBitmap(cover, 64, 64, true);
+            int[] px = new int[64 * 64];
+            scaled.getPixels(px, 0, 64, 0, 0, 64, 64);
+            for (int i = 0; i < px.length; i++) {
+                int c = px[i];
+                int r = (c >> 16) & 0xff, g = (c >> 8) & 0xff, b = c & 0xff;
+                int v = ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3);
+                p[off + i * 2] = (byte) (v & 0xff);
+                p[off + i * 2 + 1] = (byte) ((v >> 8) & 0xff);
+            }
+            if (scaled != cover) scaled.recycle();
+        }
+        return p;
     }
 }
