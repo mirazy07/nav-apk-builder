@@ -573,29 +573,61 @@ public class MainActivity extends Activity {
                         }
                     }
 
-                    // 2) 起点：优先手机定位；拿不到就用高德 IP 定位；再不行用终点附近临时起点先推预览
-                    double[] origin = getOriginLocation(6);
-                    String originSrc = "手机定位";
-                    if (origin == null) {
-                        origin = ipOrigin(key);
-                        originSrc = "高德IP定位";
+                    // 2) 起点多候选 + 骑行/步行/驾车自动降级：任一可用即算路成功并立刻下发
+                    final StringBuilder failLog = new StringBuilder();
+                    java.util.List<double[]> origins = new java.util.ArrayList<double[]>();
+                    java.util.List<String> originNames = new java.util.ArrayList<String>();
+                    double[] gpsOrigin = getOriginLocation(4);
+                    if (gpsOrigin != null) { origins.add(gpsOrigin); originNames.add("手机定位"); }
+                    double[] ipo = ipOrigin(key);
+                    if (ipo != null) { origins.add(ipo); originNames.add("高德IP定位"); }
+                    double[] dw = ChinaCoord.gcjToWgs(dLonGcj, dLatGcj);
+                    double[][] offs = {{0.010, 0.010}, {-0.010, 0.010}, {0.010, -0.010},
+                                       {-0.010, -0.010}, {0.030, 0.0}};
+                    for (double[] o : offs) {
+                        origins.add(new double[]{dw[1] + o[0], dw[0] + o[1]});
+                        originNames.add("目的地附近起点");
                     }
-                    if (origin == null) {
-                        double[] dw = ChinaCoord.gcjToWgs(dLonGcj, dLatGcj);
-                        origin = new double[]{dw[1] + 0.015, dw[0] + 0.015};
-                        originSrc = "临时起点(等待GPS)";
+                    java.util.List<String> modeList = new java.util.ArrayList<String>();
+                    modeList.add(mode);
+                    for (String m : new String[]{"bike", "walk", "car"}) {
+                        if (!modeList.contains(m)) modeList.add(m);
                     }
 
-                    NavStore.lastAmapMsg = "起点(" + originSrc + ") " + String.format("%.4f, %.4f", origin[0], origin[1])
-                            + " → 终点「" + dName + "」，请求高德路线中…";
-                    AmapNav.RoutePlan rp = AmapNav.planRoute(key, mode, origin[0], origin[1], dLonGcj, dLatGcj, dName);
+                    AmapNav.RoutePlan rp = null;
+                    String originSrc = "";
+                    String usedMode = mode;
+                    double chosenLat = 0, chosenLon = 0;
+                    outer:
+                    for (int oi = 0; oi < origins.size(); oi++) {
+                        double[] o = origins.get(oi);
+                        String on = originNames.get(oi);
+                        if ("手机定位".equals(on) && (Math.abs(o[0] - dw[1]) > 2.5 || Math.abs(o[1] - dw[0]) > 2.5)) {
+                            failLog.append("[手机定位漂移已跳过] ");
+                            continue;
+                        }
+                        for (String m : modeList) {
+                            try {
+                                NavStore.lastAmapMsg = "起点(" + on + ") " + String.format(java.util.Locale.US, "%.4f, %.4f", o[0], o[1])
+                                        + " → 终点「" + dName + "」，请求高德" + m + "路线中…";
+                                rp = AmapNav.planRoute(key, m, o[0], o[1], dLonGcj, dLatGcj, dName);
+                                originSrc = on; usedMode = m; chosenLat = o[0]; chosenLon = o[1];
+                                break outer;
+                            } catch (Exception e) {
+                                failLog.append("[").append(on).append("/").append(m).append("] ")
+                                        .append(e.getMessage()).append("；");
+                            }
+                        }
+                    }
+                    if (rp == null) throw new Exception("算路失败：" + failLog.toString());
                     BridgeService.currentTracker = new AmapNav.Tracker(rp);
-                    NavStore.lat = origin[0]; NavStore.lon = origin[1];
+                    NavStore.lat = chosenLat; NavStore.lon = chosenLon;
                     NavStore.hasGps = "手机定位".equals(originSrc);
                     NavStore.lastGpsTs = System.currentTimeMillis();
-                    NavStore.lastAmapMsg = "算路成功(" + originSrc + ")：到「" + rp.name + "」全程 "
+                    NavStore.lastAmapMsg = "算路成功(" + originSrc + "/" + usedMode + ")：到「" + rp.name + "」全程 "
                             + String.format(java.util.Locale.US, "%.1f", rp.totalM / 1000.0)
-                            + "km（约 " + Math.max(1, rp.totalDurS / 60) + " 分钟，" + rp.steps.size() + " 个导航路段）";
+                            + "km（约 " + Math.max(1, rp.totalDurS / 60) + " 分钟，" + rp.steps.size() + " 个导航路段）"
+                            + (failLog.length() > 0 ? " · 自动降级：" + failLog : "");
                     final String originSrcFinal = originSrc;
                     sendServiceAction(BridgeService.ACTION_BEGIN_SESSION, NavStore.transport, true);
                     runOnUiThread(new Runnable() {
