@@ -84,6 +84,7 @@ public class BridgeService extends Service {
     private int[] smoothRouteXY = new int[0];
     private int smoothRoutePairs = 0;
     private JSONArray smoothRoadsJson = new JSONArray();
+    private int smoothRemM = 0, smoothRemS = 0, smoothProgress = 0, smoothEtaH = -1, smoothEtaM = -1;
 
     private final LocationListener locListener = new LocationListener() {
         @Override public void onLocationChanged(Location loc) {
@@ -303,9 +304,10 @@ public class BridgeService extends Service {
             int smoothDist = baseDist - (int) Math.round((NavStore.speedKmh / 3.6f) * ((now - baseDistTs) / 1000.0f));
             if (smoothDist < 0) smoothDist = 0;
             if (bleClient != null && bleClient.isReady()) {
-                byte[] snap = BleProtocol.packSnapshot(smoothTurn, smoothDist,
+                byte[] snap = BleProtocol.packSnapshotEx(smoothTurn, smoothDist,
                         (int) Math.round(NavStore.speedKmh), (int) Math.round(NavStore.alt),
-                        (int) Math.round(tempC), hasTemp, smoothHdg, 2.2f, smoothRoad, false);
+                        (int) Math.round(tempC), hasTemp, smoothHdg, 2.2f, smoothRoad, false,
+                        smoothRemM, smoothRemS, smoothProgress, smoothEtaH, smoothEtaM);
                 bleClient.sendSnapshot(snap);
                 NavStore.pushOk++;
             }
@@ -346,6 +348,19 @@ public class BridgeService extends Service {
             hdg = out.hdg;
             routeXY = out.xy;
             routePairs = out.pairCount;
+            smoothRemM = (int) Math.max(0, out.remainingM);
+            smoothRemS = (tr.plan != null && tr.plan.totalM > 0 && tr.plan.totalDurS > 0)
+                    ? (int) Math.round(tr.plan.totalDurS * (out.remainingM / tr.plan.totalM)) : 0;
+            smoothProgress = (tr.plan != null && tr.plan.totalM > 0)
+                    ? (int) Math.round(out.progressM / tr.plan.totalM * 100.0) : 0;
+            smoothEtaH = -1; smoothEtaM = -1;
+            try {
+                String[] em = out.eta.split(":");
+                if (em.length == 2) {
+                    smoothEtaH = Integer.parseInt(em[0].trim());
+                    smoothEtaM = Integer.parseInt(em[1].trim());
+                }
+            } catch (Exception ignored) {}
             NavStore.navSummary = String.format(java.util.Locale.US,
                     "路线「%s」· 已走 %.0fkm / 全程 %.1fkm · 剩余 %d 米 · 下一动作：%s %d米%s%s · 偏航重算 %d 次%s",
                     tr.plan.name, out.progressM / 1000.0, tr.plan.totalM / 1000.0,
@@ -380,11 +395,10 @@ public class BridgeService extends Service {
         smoothHdg = hdg;
         smoothRouteXY = routeXY;
         smoothRoutePairs = routePairs;
-        smoothRoadsJson = roadsJson;
-
         // 周边道路裁剪放后台线程，推送循环只读内存缓存，绝不因瓦片下载阻塞 BLE 下发
         JSONArray roadsJson = g_roadsCache;
         if (roadsJson == null) roadsJson = new JSONArray();
+        smoothRoadsJson = roadsJson;
         if (tickCounter == 1 || tickCounter % 5 == 0) {
             final double rLat = NavStore.hasGps ? NavStore.lat : (tr.plan != null && tr.plan.lats.length > 0 ? tr.plan.lats[0] : NavStore.lat);
             final double rLon = NavStore.hasGps ? NavStore.lon : (tr.plan != null && tr.plan.lons.length > 0 ? tr.plan.lons[0] : NavStore.lon);
@@ -414,8 +428,9 @@ public class BridgeService extends Service {
             return;
         }
         try {
-            byte[] snap = BleProtocol.packSnapshot(turn, dist, (int) Math.round(NavStore.speedKmh),
-                    (int) Math.round(NavStore.alt), (int) Math.round(tempC), hasTemp, hdg, 2.2f, road, false);
+            byte[] snap = BleProtocol.packSnapshotEx(turn, dist, (int) Math.round(NavStore.speedKmh),
+                    (int) Math.round(NavStore.alt), (int) Math.round(tempC), hasTemp, hdg, 2.2f, road, false,
+                    smoothRemM, smoothRemS, smoothProgress, smoothEtaH, smoothEtaM);
             byte[] route = BleProtocol.packRoute(routeXY, routePairs, hdg, 2.2f);
             byte[] mapBin = (tickCounter == 1 || tickCounter % 3 == 0) ? BleProtocol.packMapScene(roadsJson) : null;
             bleClient.sendBatch(snap, route, mapBin);

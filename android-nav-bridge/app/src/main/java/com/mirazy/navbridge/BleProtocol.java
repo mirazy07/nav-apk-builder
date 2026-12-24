@@ -89,6 +89,44 @@ public class BleProtocol {
         return p;
     }
 
+    /** Snapshot v2：在原 16B 头后追加 10B（剩余米 u32、剩余秒 u32、进度%、到点时分）再接路名 */
+    public static byte[] packSnapshotEx(String turn, int dist, int speed, int alt, int temp,
+                                        boolean hasTemp, float hdg, float mpp, String road, boolean stop,
+                                        int remM, int remS, int progress, int etaH, int etaM) {
+        String rs = road == null ? "" : road;
+        byte[] rb = rs.getBytes(StandardCharsets.UTF_8);
+        int charCut = rs.length();
+        while (rb.length > 60 && charCut > 0) {
+            charCut--;
+            rb = rs.substring(0, charCut).getBytes(StandardCharsets.UTF_8);
+        }
+        byte[] p = new byte[27 + rb.length];
+        p[0] = 2;
+        p[1] = (byte) turnCode(turn);
+        p[2] = (byte) ((hasTemp ? 1 : 0) | (stop ? 2 : 0));
+        putU16(p, 3, Math.max(0, Math.min(65535, dist)));
+        putU16(p, 5, Math.max(0, Math.min(65535, speed)));
+        putU16(p, 7, alt & 0xffff);
+        putU16(p, 9, temp & 0xffff);
+        int hc = ((Math.round(hdg * 100)) % 36000 + 36000) % 36000;
+        putU16(p, 11, hc);
+        putU16(p, 13, Math.round(mpp * 100));
+        p[16] = (byte) (Math.max(0, remM) & 0xff);
+        p[17] = (byte) ((Math.max(0, remM) >> 8) & 0xff);
+        p[18] = (byte) ((Math.max(0, remM) >> 16) & 0xff);
+        p[19] = (byte) ((Math.max(0, remM) >> 24) & 0xff);
+        p[20] = (byte) (Math.max(0, remS) & 0xff);
+        p[21] = (byte) ((Math.max(0, remS) >> 8) & 0xff);
+        p[22] = (byte) ((Math.max(0, remS) >> 16) & 0xff);
+        p[23] = (byte) ((Math.max(0, remS) >> 24) & 0xff);
+        p[24] = (byte) Math.max(0, Math.min(100, progress));
+        p[25] = (byte) Math.max(0, Math.min(23, etaH));
+        p[26] = (byte) Math.max(0, Math.min(59, etaM));
+        p[15] = (byte) rb.length;
+        System.arraycopy(rb, 0, p, 27, rb.length);
+        return p;
+    }
+
     /** RouteGeometry payload: [rev, count, mpp_x100 u16, hdg_cdeg u16] + count 组 (i16 dx, i16 dy) */
     public static byte[] packRoute(int[] xyFlatPairs, int pairCount, float hdg, float mpp) {
         int cnt = Math.min(120, Math.max(0, pairCount));
