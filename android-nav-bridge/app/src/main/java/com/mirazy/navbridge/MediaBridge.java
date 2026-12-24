@@ -21,6 +21,8 @@ public class MediaBridge {
     public static final int CMD_PREV = 1;
     public static final int CMD_TOGGLE = 2;
     public static final int CMD_NEXT = 3;
+    public static volatile String lastDiag = "尚未读取";
+    public static volatile String lastCmdDiag = "";
 
     private static MediaSessionManager manager(Context ctx) {
         return (MediaSessionManager) ctx.getSystemService(Context.MEDIA_SESSION_SERVICE);
@@ -44,6 +46,7 @@ public class MediaBridge {
                 }
             }
             if (best == null) {
+                lastDiag = "未发现手机媒体会话（请先打开音乐App并播放一首歌）";
                 NavStore.musicTitle = "";
                 NavStore.musicArtist = "";
                 NavStore.musicLyric = "";
@@ -75,7 +78,14 @@ public class MediaBridge {
             NavStore.musicCover = cover;
             NavStore.musicPlaying = playing;
             NavStore.musicTs = System.currentTimeMillis();
-        } catch (Throwable ignored) {
+            lastDiag = title.length() > 0 ? "ok" : "媒体会话无歌名（播放器未加载歌曲或隐藏元数据）";
+        } catch (Throwable t) {
+            String cn = t.getClass().getSimpleName();
+            if (t instanceof SecurityException || cn.contains("Security")) {
+                lastDiag = "无通知使用权权限（点上方蓝色按钮开启）";
+            } else {
+                lastDiag = "读取异常: " + cn;
+            }
         }
     }
 
@@ -85,7 +95,7 @@ public class MediaBridge {
             MediaSessionManager msm = manager(ctx);
             if (msm == null) return;
             List<MediaController> ctrls = msm.getActiveSessions(listener);
-            if (ctrls == null || ctrls.isEmpty()) return;
+            if (ctrls == null || ctrls.isEmpty()) { lastCmdDiag = "控制失败：手机上没有活跃的音乐播放器"; return; }
             MediaController best = null;
             for (MediaController c : ctrls) {
                 PlaybackState st = c.getPlaybackState();

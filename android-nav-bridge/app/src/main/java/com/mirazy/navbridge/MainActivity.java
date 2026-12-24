@@ -272,6 +272,31 @@ public class MainActivity extends Activity {
             }
         });
 
+        Button bMusicPerm = mkBtn("开启音乐读取权限（通知使用权，听歌名封面必开）", Color.rgb(32, 92, 158), 14);
+        LinearLayout.LayoutParams mpermLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mpermLp.topMargin = dp(8);
+        bMusicPerm.setLayoutParams(mpermLp);
+        root.addView(bMusicPerm);
+        bMusicPerm.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                openNotifAccessSettings();
+            }
+        });
+
+        Button bMusicTest = mkBtn("立即读取手机当前歌曲（自测音乐链路）", Color.rgb(36, 118, 110), 14);
+        root.addView(bMusicTest);
+        bMusicTest.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                MediaBridge.refresh(MainActivity.this, new android.content.ComponentName(MainActivity.this, NavNotificationListener.class));
+                if (NavStore.musicTitle.length() > 0) {
+                    toast("读到歌曲：" + NavStore.musicTitle + " - " + NavStore.musicArtist + (NavStore.musicPlaying ? "（播放中）" : "（暂停）"));
+                } else {
+                    toast("未读到歌曲：" + MediaBridge.lastDiag);
+                }
+                refreshStatus();
+            }
+        });
+
         statusText = new TextView(this);
         statusText.setTextSize(13);
         statusText.setTextColor(Color.rgb(25, 35, 50));
@@ -688,6 +713,28 @@ public class MainActivity extends Activity {
                 on ? Color.rgb(26, 127, 75) : Color.rgb(90, 100, 115));
     }
 
+    private void openNotifAccessSettings() {
+        String flat = android.provider.Settings.Secure.getString(getContentResolver(), "enabled_notification_listeners");
+        boolean has = flat != null && flat.contains(getPackageName());
+        if (has) {
+            toast("通知使用权已开启！请确保手机音乐App正在播放歌曲。");
+            return;
+        }
+        try {
+            startActivity(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"));
+            toast("请在列表中找到「副屏导航」并打开开关（如弹确认框请点允许）");
+        } catch (Throwable t) {
+            try {
+                Intent it = new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        android.net.Uri.parse("package:" + getPackageName()));
+                startActivity(it);
+                toast("请在应用详情里找到「通知使用权/特殊权限」并开启");
+            } catch (Throwable t2) {
+                toast("请手动到 系统设置→应用→特殊应用权限→通知使用权 中勾选「副屏导航」");
+            }
+        }
+    }
+
     private void setMirrorAmap(boolean on) {
         NavStore.mirrorAmapEnabled = on;
         sp.edit().putBoolean("mirror_amap", on).apply();
@@ -980,6 +1027,19 @@ public class MainActivity extends Activity {
                 sb.append("⚠ 网段不一致：手机 ").append(pip).append("，副屏在 ").append(raw).append("（请连同一 WiFi）\n");
             }
             if (NavStore.lastBoardStatusJson.length() > 0) sb.append("副屏状态回报：").append(NavStore.lastBoardStatusJson).append('\n');
+        }
+        sb.append('\n');
+        String flat = android.provider.Settings.Secure.getString(getContentResolver(), "enabled_notification_listeners");
+        boolean hasNotif = flat != null && flat.contains(getPackageName());
+        sb.append("【通知使用权】").append(hasNotif ? "已开启" : "未开启（不开读不到音乐歌名与封面！点上方蓝色按钮开启）").append('\n');
+        if (NavStore.musicTitle.length() > 0) {
+            sb.append("【手机音乐】").append(NavStore.musicTitle).append(" - ").append(NavStore.musicArtist)
+              .append(NavStore.musicPlaying ? "（播放中，已推副屏）" : "（已暂停）").append('\n');
+        } else {
+            sb.append("【手机音乐】未读到歌曲：").append(MediaBridge.lastDiag).append('\n');
+        }
+        if (MediaBridge.lastCmdDiag.length() > 0) {
+            sb.append("【音乐控制】").append(MediaBridge.lastCmdDiag).append('\n');
         }
         sb.append('\n');
         sb.append("【推送统计】成功 ").append(NavStore.pushOk).append(" / 失败 ").append(NavStore.pushFail).append('\n');
