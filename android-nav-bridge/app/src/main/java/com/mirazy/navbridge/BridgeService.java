@@ -322,9 +322,16 @@ public class BridgeService extends Service {
                     (int) out.remainingM, turnCn(turn), dist,
                     road.length() > 0 ? " · " + road : "", out.arrived ? " · 即将到达" : "",
                     tr.rerouteCount, out.crossTrackM > 40 ? " · 当前离路线 " + (int) out.crossTrackM + "m" : "");
-            if (!gpsOk) NavStore.navSummary = "[已下发路线预览，正在等手机 GPS 跟车] " + NavStore.navSummary;
+            if (gpsOk && out.crossTrackM > 5000.0) {
+                NavStore.navSummary = String.format(java.util.Locale.US,
+                        "[路线预览模式：手机 GPS 距该路线 %.0fkm，暂不跟车也不偏航重算；请到目的地附近] ",
+                        out.crossTrackM / 1000.0) + NavStore.navSummary;
+            } else if (!gpsOk) {
+                NavStore.navSummary = "[已下发路线预览，正在等手机 GPS 跟车] " + NavStore.navSummary;
+            }
 
-            if (gpsOk && out.crossTrackM > 48.0 && tr.offRouteCount >= 5 && now - lastRerouteAttemptMs > 45000L) {
+            if (gpsOk && out.crossTrackM > 48.0 && out.crossTrackM < 5000.0
+                    && tr.offRouteCount >= 5 && now - lastRerouteAttemptMs > 45000L) {
                 lastRerouteAttemptMs = now;
                 triggerReroute(tr);
             }
