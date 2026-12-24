@@ -72,6 +72,19 @@ public class BridgeService extends Service {
     private volatile long lastTempFetch = 0L;
     private long lastRerouteAttemptMs = 0L;
 
+    // MotoNav 式 10Hz 距离外推：1Hz 算路回调之间按车速平滑推进距离，HUD 数字连续跳动
+    private long lastFullTickMs = 0L;
+    private int baseDist = 300;
+    private long baseDistTs = 0L;
+    private boolean smoothValid = false;
+    private String smoothTurn = "straight";
+    private String smoothRoad = "";
+    private String smoothEta = "";
+    private float smoothHdg = 0f;
+    private int[] smoothRouteXY = new int[0];
+    private int smoothRoutePairs = 0;
+    private JSONArray smoothRoadsJson = new JSONArray();
+
     private final LocationListener locListener = new LocationListener() {
         @Override public void onLocationChanged(Location loc) {
             if (loc == null) return;
@@ -273,17 +286,34 @@ public class BridgeService extends Service {
                     NavStore.lastPushMsg = "推送异常: " + t.getClass().getSimpleName() + " " + t.getMessage();
                 }
             }
-        }, 0, 1, TimeUnit.SECONDS);
+        }, 0, 100, TimeUnit.MILLISECONDS);
     }
 
     private int tickCounter = 0;
     private static volatile JSONArray g_roadsCache = new JSONArray();
 
     private void tickPush() {
-        tickCounter++;
         updatePhoneIp();
-
         long now = System.currentTimeMillis();
+        boolean fullTick = (now - lastFullTickMs >= 950L);
+
+        // 10Hz 平滑帧：仅外推 SNAP 距离，不重算路线、不下发大地图包
+        if (!fullTick) {
+            if (!smoothValid || !"ble".equals(transport)) return;
+            int smoothDist = baseDist - (int) Math.round((NavStore.speedKmh / 3.6f) * ((now - baseDistTs) / 1000.0f));
+            if (smoothDist < 0) smoothDist = 0;
+            if (bleClient != null && bleClient.isReady()) {
+                byte[] snap = BleProtocol.packSnapshot(smoothTurn, smoothDist,
+                        (int) Math.round(NavStore.speedKmh), (int) Math.round(NavStore.alt),
+                        (int) Math.round(tempC), hasTemp, smoothHdg, 2.2f, smoothRoad, false);
+                bleClient.sendSnapshot(snap);
+                NavStore.pushOk++;
+            }
+            return;
+        }
+        lastFullTickMs = now;
+        tickCounter++;
+
         AmapNav.Tracker trTemp = currentTracker;
         final double tLat = NavStore.hasGps ? NavStore.lat : (trTemp != null && trTemp.plan != null && trTemp.plan.lats.length > 0 ? trTemp.plan.lats[0] : 0);
         final double tLon = NavStore.hasGps ? NavStore.lon : (trTemp != null && trTemp.plan != null && trTemp.plan.lons.length > 0 ? trTemp.plan.lons[0] : 0);
@@ -336,8 +366,21 @@ public class BridgeService extends Service {
                 triggerReroute(tr);
             }
         } else {
+            smoothValid = false;
             return; // 没有激活路线时不空推
         }
+
+        // 保存本帧路线状态供 10Hz 平滑外推使用
+        baseDist = dist;
+        baseDistTs = now;
+        smoothValid = true;
+        smoothTurn = turn;
+        smoothRoad = road;
+        smoothEta = eta;
+        smoothHdg = hdg;
+        smoothRouteXY = routeXY;
+        smoothRoutePairs = routePairs;
+        smoothRoadsJson = roadsJson;
 
         // 周边道路裁剪放后台线程，推送循环只读内存缓存，绝不因瓦片下载阻塞 BLE 下发
         JSONArray roadsJson = g_roadsCache;

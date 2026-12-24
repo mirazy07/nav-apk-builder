@@ -2,6 +2,7 @@ package com.mirazy.navbridge;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.bluetooth.BluetoothAdapter;
 import android.content.Context;
 import android.content.Intent;
@@ -54,6 +55,7 @@ public class MainActivity extends Activity {
 
     private String mode = "bike";
     private AmapNav.Poi selectedPoi = null;
+    private AmapShare.Route shareRoute = null;
     private volatile boolean busy = false;
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
 
@@ -221,6 +223,12 @@ public class MainActivity extends Activity {
             @Override public void onClick(View v) { searchPoiAsync(); }
         });
 
+        Button bShare = mkBtn("粘贴高德路线分享 → 映射到副屏", Color.rgb(31, 111, 235), 14);
+        root.addView(bShare);
+        bShare.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { promptAmapShare(); }
+        });
+
         selectedPoiText = new TextView(this);
         selectedPoiText.setTextSize(14);
         selectedPoiText.setTypeface(Typeface.DEFAULT_BOLD);
@@ -258,6 +266,12 @@ public class MainActivity extends Activity {
 
         requestPermissionsIfNeeded();
         setTransport(sp.getString("transport", "ble"));
+        Intent in = getIntent();
+        if (in != null && Intent.ACTION_SEND.equals(in.getAction())
+                && "text/plain".equals(in.getType())) {
+            String shared = in.getStringExtra(Intent.EXTRA_TEXT);
+            if (shared != null && shared.length() > 0) applyShare(shared);
+        }
     }
 
     private LinearLayout.LayoutParams weightLp() {
@@ -311,6 +325,7 @@ public class MainActivity extends Activity {
     }
 
     private void setMode(String m) {
+        shareRoute = null;
         mode = m;
         sp.edit().putString("mode", m).apply();
         refreshModeButtons();
@@ -480,7 +495,68 @@ public class MainActivity extends Activity {
         }).start();
     }
 
+    /** 粘贴高德路线分享文本/链接，解析后按相同起终点与出行方式映射到副屏 */
+    private void promptAmapShare() {
+        final EditText box = new EditText(this);
+        box.setHint("粘贴高德分享的链接或整段文字");
+        box.setMinLines(2);
+        new AlertDialog.Builder(this)
+                .setTitle("高德路线分享 → 副屏")
+                .setMessage("在高德里规划好后点「分享」复制链接；也可直接把分享发送给本 App。按相同起终点重算并下发。")
+                .setView(box)
+                .setPositiveButton("解析并下发", new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface d, int which) {
+                        applyShare(box.getText().toString());
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void applyShare(final String text) {
+        if (busy) return;
+        busy = true;
+        new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    final AmapShare.Route r = AmapShare.parse(text);
+                    if (r == null) {
+                        runOnUiThread(new Runnable() {
+                            @Override public void run() {
+                                toast("没识别到高德路线分享，请确认复制了完整链接");
+                            }
+                        });
+                        return;
+                    }
+                    shareRoute = r;
+                    selectedPoi = null;
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() {
+                            mode = r.mode;
+                            refreshModeButtons();
+                            destInput.setText(r.toName.length() > 0 ? r.toName
+                                    : String.format(java.util.Locale.US, "%.6f,%.6f", r.toLon, r.toLat));
+                            selectedPoiText.setText("高德分享已解析："
+                                    + (r.fromName.length() > 0 ? r.fromName : "起点")
+                                    + " → " + (r.toName.length() > 0 ? r.toName : "终点")
+                                    + "（" + r.mode + "）");
+                            toast("高德分享已解析，正在算路并下发副屏…");
+                            startNavAsync();
+                        }
+                    });
+                } catch (final Exception e) {
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() { toast("分享解析失败：" + e.getMessage()); }
+                    });
+                } finally {
+                    busy = false;
+                }
+            }
+        }).start();
+    }
+
     private void searchPoiAsync() {
+        shareRoute = null;
         final String key = keyInput.getText().toString().trim();
         final String kw = destInput.getText().toString().trim();
         if (key.length() == 0) { toast("请先填入并保存高德 Web 服务 Key"); return; }
@@ -559,7 +635,10 @@ public class MainActivity extends Activity {
                     // 1) 确定终点（GCJ-02）
                     final double dLonGcj, dLatGcj;
                     final String dName;
-                    if (selectedPoi != null && destText.equals(selectedPoi.name)) {
+                    if (shareRoute != null) {
+                        dLonGcj = shareRoute.toLon; dLatGcj = shareRoute.toLat;
+                        dName = shareRoute.toName.length() > 0 ? shareRoute.toName : "高德分享目的地";
+                    } else if (selectedPoi != null && destText.equals(selectedPoi.name)) {
                         dLonGcj = selectedPoi.lonGcj; dLatGcj = selectedPoi.latGcj; dName = selectedPoi.name;
                     } else {
                         // 尝试解析经纬度 "lon,lat"
@@ -576,23 +655,31 @@ public class MainActivity extends Activity {
 
                     // 2) 起点多候选 + 骑行/步行/驾车自动降级：任一可用即算路成功并立刻下发
                     final StringBuilder failLog = new StringBuilder();
+                    final double[] dw = ChinaCoord.gcjToWgs(dLonGcj, dLatGcj);
                     java.util.List<double[]> origins = new java.util.ArrayList<double[]>();
                     java.util.List<String> originNames = new java.util.ArrayList<String>();
-                    double[] gpsOrigin = getOriginLocation(4);
-                    if (gpsOrigin != null) { origins.add(gpsOrigin); originNames.add("手机定位"); }
-                    double[] ipo = ipOrigin(key);
-                    if (ipo != null) { origins.add(ipo); originNames.add("高德IP定位"); }
-                    double[] dw = ChinaCoord.gcjToWgs(dLonGcj, dLatGcj);
-                    double[][] offs = {{0.010, 0.010}, {-0.010, 0.010}, {0.010, -0.010},
-                                       {-0.010, -0.010}, {0.030, 0.0}};
-                    for (double[] o : offs) {
-                        origins.add(new double[]{dw[1] + o[0], dw[0] + o[1]});
-                        originNames.add("目的地附近起点");
+                    if (shareRoute != null) {
+                        // 高德分享路线：严格使用分享里的起点与出行方式，保证与高德规划一致
+                        origins.add(new double[]{shareRoute.fromLon, shareRoute.fromLat});
+                        originNames.add("高德分享起点");
+                    } else {
+                        double[] gpsOrigin = getOriginLocation(4);
+                        if (gpsOrigin != null) { origins.add(gpsOrigin); originNames.add("手机定位"); }
+                        double[] ipo = ipOrigin(key);
+                        if (ipo != null) { origins.add(ipo); originNames.add("高德IP定位"); }
+                        double[][] offs = {{0.010, 0.010}, {-0.010, 0.010}, {0.010, -0.010},
+                                           {-0.010, -0.010}, {0.030, 0.0}};
+                        for (double[] o : offs) {
+                            origins.add(new double[]{dw[1] + o[0], dw[0] + o[1]});
+                            originNames.add("目的地附近起点");
+                        }
                     }
                     java.util.List<String> modeList = new java.util.ArrayList<String>();
-                    modeList.add(mode);
-                    for (String m : new String[]{"bike", "walk", "car"}) {
-                        if (!modeList.contains(m)) modeList.add(m);
+                    modeList.add(shareRoute != null ? shareRoute.mode : mode);
+                    if (shareRoute == null) {
+                        for (String m : new String[]{"bike", "walk", "car"}) {
+                            if (!modeList.contains(m)) modeList.add(m);
+                        }
                     }
 
                     AmapNav.RoutePlan rp = null;
