@@ -317,7 +317,7 @@ public class BridgeService extends Service {
             routeXY = out.xy;
             routePairs = out.pairCount;
             NavStore.navSummary = String.format(java.util.Locale.US,
-                    "路线「%s」· 已走 %.0fkm / 全程 %.1fkm · 剩余 %d 米 · 下一动作：%s %d米%s%s%s · 偏航重算 %d 次%s",
+                    "路线「%s」· 已走 %.0fkm / 全程 %.1fkm · 剩余 %d 米 · 下一动作：%s %d米%s%s · 偏航重算 %d 次%s",
                     tr.plan.name, out.progressM / 1000.0, tr.plan.totalM / 1000.0,
                     (int) out.remainingM, turnCn(turn), dist,
                     road.length() > 0 ? " · " + road : "", out.arrived ? " · 即将到达" : "",
