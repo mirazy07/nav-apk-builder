@@ -277,6 +277,7 @@ public class BridgeService extends Service {
     }
 
     private int tickCounter = 0;
+    private static volatile JSONArray g_roadsCache = new JSONArray();
 
     private void tickPush() {
         tickCounter++;
@@ -331,14 +332,18 @@ public class BridgeService extends Service {
             return; // 没有激活路线时不空推
         }
 
-        // 周边道路本地内存裁剪（每 2 秒重裁一次，瓦片下载后台异步；让底图连续跟随骑手不漂移）
-        JSONArray roadsJson = new JSONArray();
-        if (tickCounter == 1 || tickCounter % 2 == 0 || "wifi".equals(transport)) {
-            try { roadsJson = MvtMap.getInstance().buildRoadsJson(NavStore.lat, NavStore.lon, 2.2f); }
-            catch (Throwable ignored) {}
-        } else {
-            try { roadsJson = MvtMap.getInstance().buildRoadsJson(NavStore.lat, NavStore.lon, 2.2f); }
-            catch (Throwable ignored) {}
+        // 周边道路裁剪放后台线程，推送循环只读内存缓存，绝不因瓦片下载阻塞 BLE 下发
+        JSONArray roadsJson = g_roadsCache;
+        if (roadsJson == null) roadsJson = new JSONArray();
+        if (tickCounter == 1 || tickCounter % 5 == 0) {
+            final double rLat = NavStore.hasGps ? NavStore.lat : (tr.plan != null && tr.plan.lats.length > 0 ? tr.plan.lats[0] : NavStore.lat);
+            final double rLon = NavStore.hasGps ? NavStore.lon : (tr.plan != null && tr.plan.lons.length > 0 ? tr.plan.lons[0] : NavStore.lon);
+            netExec.submit(new Runnable() {
+                @Override public void run() {
+                    try { g_roadsCache = MvtMap.getInstance().buildRoadsJson(rLat, rLon, 2.2f); }
+                    catch (Throwable ignored) {}
+                }
+            });
         }
 
         long t0 = System.currentTimeMillis();
@@ -370,7 +375,7 @@ public class BridgeService extends Service {
             NavStore.lastPushMsg = String.format(java.util.Locale.US,
                     "BLE 已下发投影（累计成功 %d / 失败 %d）· MTU %d · 白线 %d 点 · 周边路 %d 条 · 地图包 %dB",
                     NavStore.pushOk, NavStore.pushFail, NavStore.bleMtu, routePairs,
-                    countValidRoads(roadsJson), mapBin.length);
+                    countValidRoads(roadsJson), mapBin != null ? mapBin.length : 0);
         } catch (Throwable t) {
             NavStore.pushFail++;
             NavStore.lastPushMsg = "BLE 下发异常: " + t.getMessage();
