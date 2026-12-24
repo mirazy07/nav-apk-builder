@@ -35,6 +35,11 @@ import java.net.InetAddress;
 import java.net.NetworkInterface;
 import java.net.Proxy;
 import java.net.URL;
+import java.net.URLEncoder;
+import java.io.InputStream;
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
+import org.json.JSONObject;
 import java.util.Enumeration;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -568,23 +573,33 @@ public class MainActivity extends Activity {
                         }
                     }
 
-                    // 2) 获取起点手机定位（WGS84）
-                    double[] origin = getOriginLocation(10);
+                    // 2) 起点：优先手机定位；拿不到就用高德 IP 定位；再不行用终点附近临时起点先推预览
+                    double[] origin = getOriginLocation(6);
+                    String originSrc = "手机定位";
                     if (origin == null) {
-                        throw new Exception("10秒内没拿到手机 GPS 定位：请到室外/窗边，并确认系统定位开关已打开");
+                        origin = ipOrigin(key);
+                        originSrc = "高德IP定位";
+                    }
+                    if (origin == null) {
+                        double[] dw = ChinaCoord.gcjToWgs(dLonGcj, dLatGcj);
+                        origin = new double[]{dw[1] + 0.015, dw[0] + 0.015};
+                        originSrc = "临时起点(等待GPS)";
                     }
 
-                    NavStore.lastAmapMsg = "起点 " + String.format("%.4f, %.4f", origin[0], origin[1]) + " → 终点「" + dName + "」，请求高德路线中…";
+                    NavStore.lastAmapMsg = "起点(" + originSrc + ") " + String.format("%.4f, %.4f", origin[0], origin[1])
+                            + " → 终点「" + dName + "」，请求高德路线中…";
                     AmapNav.RoutePlan rp = AmapNav.planRoute(key, mode, origin[0], origin[1], dLonGcj, dLatGcj, dName);
                     BridgeService.currentTracker = new AmapNav.Tracker(rp);
                     NavStore.lat = origin[0]; NavStore.lon = origin[1];
-                    NavStore.hasGps = true; NavStore.lastGpsTs = System.currentTimeMillis();
-                    NavStore.lastAmapMsg = "算路成功：到「" + rp.name + "」全程 " + String.format(java.util.Locale.US, "%.1f", rp.totalM / 1000.0)
+                    NavStore.hasGps = "手机定位".equals(originSrc);
+                    NavStore.lastGpsTs = System.currentTimeMillis();
+                    NavStore.lastAmapMsg = "算路成功(" + originSrc + ")：到「" + rp.name + "」全程 "
+                            + String.format(java.util.Locale.US, "%.1f", rp.totalM / 1000.0)
                             + "km（约 " + Math.max(1, rp.totalDurS / 60) + " 分钟，" + rp.steps.size() + " 个导航路段）";
                     sendServiceAction(BridgeService.ACTION_BEGIN_SESSION, NavStore.transport, true);
                     runOnUiThread(new Runnable() {
                         @Override public void run() {
-                            toast("路线已下发副屏！可以锁屏把 App 切到后台使用");
+                            toast("路线已下发副屏（起点：" + originSrc + "）！GPS 恢复后会自动切到真实位置");
                         }
                     });
                 } catch (final Exception e) {
@@ -613,7 +628,8 @@ public class MainActivity extends Activity {
     private double[] getOriginLocation(int timeoutSec) {
         try {
             final LocationManager lm = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
-            if (lm == null || checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) return null;
+            if (lm == null || (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED
+                    && checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED)) return null;
 
             Location best = null;
             String[] provs = {LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER};
@@ -651,6 +667,34 @@ public class MainActivity extends Activity {
             }
         } catch (Throwable t) {
             return null;
+        }
+    }
+
+    /** 高德 IP 定位取 rectangle 中心，返回 [latWgs, lonWgs]；失败返回 null */
+    private static double[] ipOrigin(String key) {
+        HttpURLConnection c = null;
+        try {
+            String u = "https://restapi.amap.com/v3/ip?key=" + URLEncoder.encode(key, "UTF-8");
+            c = (HttpURLConnection) new URL(u).openConnection(Proxy.NO_PROXY);
+            c.setConnectTimeout(4000); c.setReadTimeout(4000);
+            InputStream in = c.getInputStream();
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[2048]; int r;
+            while ((r = in.read(buf)) != -1) bos.write(buf, 0, r);
+            in.close();
+            JSONObject j = new JSONObject(new String(bos.toByteArray(), StandardCharsets.UTF_8));
+            if (!"1".equals(j.optString("status"))) return null;
+            String rect = j.optString("rectangle", "");
+            String[] p = rect.split(",");
+            if (p.length != 4) return null;
+            double lon1 = Double.parseDouble(p[0]), lat1 = Double.parseDouble(p[1]);
+            double lon2 = Double.parseDouble(p[2]), lat2 = Double.parseDouble(p[3]);
+            double[] w = ChinaCoord.gcjToWgs((lon1 + lon2) / 2.0, (lat1 + lat2) / 2.0);
+            return new double[]{w[1], w[0]};
+        } catch (Throwable ignored) {
+            return null;
+        } finally {
+            if (c != null) c.disconnect();
         }
     }
 
