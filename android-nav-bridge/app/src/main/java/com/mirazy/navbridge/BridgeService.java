@@ -294,52 +294,6 @@ public class BridgeService extends Service {
     private int tickCounter = 0;
     private static volatile JSONArray g_roadsCache = new JSONArray();
 
-    private void tickPush() {
-        updatePhoneIp();
-        long now = System.currentTimeMillis();
-        boolean fullTick = (now - lastFullTickMs >= 950L);
-
-        // 10Hz 平滑帧：仅外推 SNAP 距离，不重算路线、不下发大地图包
-        if (!fullTick) {
-            if (!smoothValid || !"ble".equals(transport)) return;
-            int smoothDist = baseDist - (int) Math.round((NavStore.speedKmh / 3.6f) * ((now - baseDistTs) / 1000.0f));
-            if (smoothDist < 0) smoothDist = 0;
-            if (bleClient != null && bleClient.isReady()) {
-                byte[] snap = BleProtocol.packSnapshotEx(smoothTurn, smoothDist,
-                        (int) Math.round(NavStore.speedKmh), (int) Math.round(NavStore.alt),
-                        (int) Math.round(tempC), hasTemp, smoothHdg, 2.2f, smoothRoad, false,
-                        smoothRemM, smoothRemS, smoothProgress, smoothEtaH, smoothEtaM);
-                bleClient.sendSnapshot(snap);
-                NavStore.pushOk++;
-            }
-            return;
-        }
-        lastFullTickMs = now;
-        tickCounter++;
-
-        // 1Hz 读取系统媒体会话；歌曲/播放状态变化时经 BLE 下发音乐页（封面仅在切歌时重传）
-        MediaBridge.refresh(this, new android.content.ComponentName(this, NavNotificationListener.class));
-        String msig = NavStore.musicTitle + "|" + NavStore.musicArtist + "|"
-                + NavStore.musicPlaying + "|" + NavStore.musicLyric;
-        if (bleClient != null && bleClient.isReady() && !msig.equals(lastMusicSig)) {
-            lastMusicSig = msig;
-            try {
-                byte[] mp = BleProtocol.packMusic(NavStore.musicTitle, NavStore.musicArtist,
-                        NavStore.musicLyric, NavStore.musicPlaying, NavStore.musicCover);
-                bleClient.sendMusic(mp);
-            } catch (Throwable ignored) {}
-        }
-
-        AmapNav.Tracker trTemp = currentTracker;
-        final double tLat = NavStore.hasGps ? NavStore.lat : (trTemp != null && trTemp.plan != null && trTemp.plan.lats.length > 0 ? trTemp.plan.lats[0] : 0);
-        final double tLon = NavStore.hasGps ? NavStore.lon : (trTemp != null && trTemp.plan != null && trTemp.plan.lons.length > 0 ? trTemp.plan.lons[0] : 0);
-        if (tLat != 0 && (!hasTemp || now - lastTempFetch > 5 * 60 * 1000L) && now - lastTempFetch > 20000L) {
-            lastTempFetch = now;
-            netExec.submit(new Runnable() {
-                @Override public void run() { fetchTemp(tLat, tLon); }
-            });
-        }
-
     private boolean mirrorStopSent = false;
     private boolean mirrorMapCleared = false;
 
@@ -404,6 +358,53 @@ public class BridgeService extends Service {
             NavStore.navSummary = "高德App同步已开启：请直接在「高德地图」App 里开始导航，副屏会自动跟随（通知消失 15 秒自动回主页）";
         }
     }
+
+
+    private void tickPush() {
+        updatePhoneIp();
+        long now = System.currentTimeMillis();
+        boolean fullTick = (now - lastFullTickMs >= 950L);
+
+        // 10Hz 平滑帧：仅外推 SNAP 距离，不重算路线、不下发大地图包
+        if (!fullTick) {
+            if (!smoothValid || !"ble".equals(transport)) return;
+            int smoothDist = baseDist - (int) Math.round((NavStore.speedKmh / 3.6f) * ((now - baseDistTs) / 1000.0f));
+            if (smoothDist < 0) smoothDist = 0;
+            if (bleClient != null && bleClient.isReady()) {
+                byte[] snap = BleProtocol.packSnapshotEx(smoothTurn, smoothDist,
+                        (int) Math.round(NavStore.speedKmh), (int) Math.round(NavStore.alt),
+                        (int) Math.round(tempC), hasTemp, smoothHdg, 2.2f, smoothRoad, false,
+                        smoothRemM, smoothRemS, smoothProgress, smoothEtaH, smoothEtaM);
+                bleClient.sendSnapshot(snap);
+                NavStore.pushOk++;
+            }
+            return;
+        }
+        lastFullTickMs = now;
+        tickCounter++;
+
+        // 1Hz 读取系统媒体会话；歌曲/播放状态变化时经 BLE 下发音乐页（封面仅在切歌时重传）
+        MediaBridge.refresh(this, new android.content.ComponentName(this, NavNotificationListener.class));
+        String msig = NavStore.musicTitle + "|" + NavStore.musicArtist + "|"
+                + NavStore.musicPlaying + "|" + NavStore.musicLyric;
+        if (bleClient != null && bleClient.isReady() && !msig.equals(lastMusicSig)) {
+            lastMusicSig = msig;
+            try {
+                byte[] mp = BleProtocol.packMusic(NavStore.musicTitle, NavStore.musicArtist,
+                        NavStore.musicLyric, NavStore.musicPlaying, NavStore.musicCover);
+                bleClient.sendMusic(mp);
+            } catch (Throwable ignored) {}
+        }
+
+        AmapNav.Tracker trTemp = currentTracker;
+        final double tLat = NavStore.hasGps ? NavStore.lat : (trTemp != null && trTemp.plan != null && trTemp.plan.lats.length > 0 ? trTemp.plan.lats[0] : 0);
+        final double tLon = NavStore.hasGps ? NavStore.lon : (trTemp != null && trTemp.plan != null && trTemp.plan.lons.length > 0 ? trTemp.plan.lons[0] : 0);
+        if (tLat != 0 && (!hasTemp || now - lastTempFetch > 5 * 60 * 1000L) && now - lastTempFetch > 20000L) {
+            lastTempFetch = now;
+            netExec.submit(new Runnable() {
+                @Override public void run() { fetchTemp(tLat, tLon); }
+            });
+        }
 
         if (NavStore.mirrorAmapEnabled) {
             tickMirrorPush(now);
