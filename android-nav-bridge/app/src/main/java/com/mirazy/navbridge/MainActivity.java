@@ -596,10 +596,11 @@ public class MainActivity extends Activity {
                     NavStore.lastAmapMsg = "算路成功(" + originSrc + ")：到「" + rp.name + "」全程 "
                             + String.format(java.util.Locale.US, "%.1f", rp.totalM / 1000.0)
                             + "km（约 " + Math.max(1, rp.totalDurS / 60) + " 分钟，" + rp.steps.size() + " 个导航路段）";
+                    final String originSrcFinal = originSrc;
                     sendServiceAction(BridgeService.ACTION_BEGIN_SESSION, NavStore.transport, true);
                     runOnUiThread(new Runnable() {
                         @Override public void run() {
-                            toast("路线已下发副屏（起点：" + originSrc + "）！GPS 恢复后会自动切到真实位置");
+                            toast("路线已下发副屏（起点：" + originSrcFinal + "）！GPS 恢复后会自动切到真实位置");
                         }
                     });
                 } catch (final Exception e) {
