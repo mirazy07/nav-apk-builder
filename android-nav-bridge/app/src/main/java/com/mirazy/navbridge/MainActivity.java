@@ -343,7 +343,8 @@ public class MainActivity extends Activity {
             NavStore.bleStatus = "等待蓝牙权限授予（请在弹窗点「允许」）…";
             refreshStatus();
             if (Build.VERSION.SDK_INT >= 31) {
-                requestPermissions(new String[]{Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT}, 42);
+                requestPermissions(new String[]{Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT,
+                        Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION}, 42);
             } else {
                 requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION}, 42);
             }
