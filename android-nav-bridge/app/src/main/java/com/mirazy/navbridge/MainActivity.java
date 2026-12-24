@@ -284,9 +284,18 @@ public class MainActivity extends Activity {
         requestPermissionsIfNeeded();
         setTransport(sp.getString("transport", "ble"));
         Intent in = getIntent();
-        if (in != null && Intent.ACTION_SEND.equals(in.getAction())
-                && "text/plain".equals(in.getType())) {
+        if (in != null && Intent.ACTION_SEND.equals(in.getAction())) {
             String shared = in.getStringExtra(Intent.EXTRA_TEXT);
+            if (shared != null && shared.length() > 0) applyShare(shared);
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (intent != null && Intent.ACTION_SEND.equals(intent.getAction())) {
+            String shared = intent.getStringExtra(Intent.EXTRA_TEXT);
             if (shared != null && shared.length() > 0) applyShare(shared);
         }
     }
@@ -513,14 +522,27 @@ public class MainActivity extends Activity {
         }).start();
     }
 
-    /** 粘贴高德路线分享文本/链接，解析后按相同起终点与出行方式映射到副屏 */
+    /** 粘贴高德路线分享文本/链接：优先直接读取剪贴板解析，为空再弹框手动输入 */
     private void promptAmapShare() {
+        try {
+            android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (cm != null && cm.hasPrimaryClip() && cm.getPrimaryClip().getItemCount() > 0) {
+                CharSequence cs = cm.getPrimaryClip().getItemAt(0).getText();
+                String clip = cs != null ? cs.toString().trim() : "";
+                if (clip.length() > 0) {
+                    toast("正在解析剪贴板里的高德分享…");
+                    applyShare(clip);
+                    return;
+                }
+            }
+        } catch (Exception ignored) {}
+
         final EditText box = new EditText(this);
         box.setHint("粘贴高德分享的链接或整段文字");
         box.setMinLines(2);
         new AlertDialog.Builder(this)
                 .setTitle("高德路线分享 → 副屏")
-                .setMessage("在高德里规划好后点「分享」复制链接；也可直接把分享发送给本 App。按相同起终点重算并下发。")
+                .setMessage("在高德里点「分享 → 复制链接」后回到这里点蓝色按钮即可自动读取。注意：微信里转发的小程序卡片不含坐标，需在高德 App 内复制链接。")
                 .setView(box)
                 .setPositiveButton("解析并下发", new android.content.DialogInterface.OnClickListener() {
                     @Override public void onClick(android.content.DialogInterface d, int which) {
@@ -539,9 +561,14 @@ public class MainActivity extends Activity {
                 try {
                     final AmapShare.Route r = AmapShare.parse(text);
                     if (r == null) {
+                        final String brief = text == null ? "(空)"
+                                : text.trim().substring(0, Math.min(36, text.trim().length()));
+                        final boolean miniProg = text != null && text.contains("小程序://");
                         runOnUiThread(new Runnable() {
                             @Override public void run() {
-                                toast("没识别到高德路线分享，请确认复制了完整链接");
+                                toast(miniProg
+                                        ? "这是微信小程序卡片，不含坐标链接；请在高德App内点「分享→复制链接」"
+                                        : "没识别到链接坐标，收到的是：「" + brief + "…」");
                             }
                         });
                         return;
@@ -550,14 +577,14 @@ public class MainActivity extends Activity {
                     selectedPoi = null;
                     runOnUiThread(new Runnable() {
                         @Override public void run() {
-                            mode = r.mode;
+                            if (r.mode != null && r.mode.length() > 0) mode = r.mode;
                             refreshModeButtons();
                             destInput.setText(r.toName.length() > 0 ? r.toName
                                     : String.format(java.util.Locale.US, "%.6f,%.6f", r.toLon, r.toLat));
                             selectedPoiText.setText("高德分享已解析："
                                     + (r.fromName.length() > 0 ? r.fromName : "起点")
-                                    + " → " + (r.toName.length() > 0 ? r.toName : "终点")
-                                    + "（" + r.mode + "）");
+                                    + " → "                                     + (r.toName.length() > 0 ? r.toName : "终点")
+                                    + "（" + mode + "）");
                             toast("高德分享已解析，正在算路并下发副屏…");
                             startNavAsync();
                         }
@@ -714,10 +741,13 @@ public class MainActivity extends Activity {
                     final double[] dw = ChinaCoord.gcjToWgs(dLonGcj, dLatGcj);
                     java.util.List<double[]> origins = new java.util.ArrayList<double[]>();
                     java.util.List<String> originNames = new java.util.ArrayList<String>();
-                    if (shareRoute != null) {
-                        // 高德分享路线：严格使用分享里的起点与出行方式，保证与高德规划一致
+                    if (shareRoute != null && shareRoute.fromLon > 0 && shareRoute.fromLat > 0) {
+                        // 分享里带起点：优先用分享起点
                         origins.add(new double[]{shareRoute.fromLon, shareRoute.fromLat});
                         originNames.add("高德分享起点");
+                        // 若分享起点离手机当前位置很远（例如在外地提前规划路线），同时补充手机定位起点候选
+                        double[] gpsExtra = getOriginLocation(3);
+                        if (gpsExtra != null) { origins.add(gpsExtra); originNames.add("手机定位"); }
                     } else {
                         double[] gpsOrigin = getOriginLocation(4);
                         if (gpsOrigin != null) { origins.add(gpsOrigin); originNames.add("手机定位"); }
@@ -731,11 +761,11 @@ public class MainActivity extends Activity {
                         }
                     }
                     java.util.List<String> modeList = new java.util.ArrayList<String>();
-                    modeList.add(shareRoute != null ? shareRoute.mode : mode);
-                    if (shareRoute == null) {
-                        for (String m : ("motor".equals(mode) ? new String[]{"car", "bike", "walk"} : new String[]{"bike", "walk", "car"})) {
-                            if (!modeList.contains(m)) modeList.add(m);
-                        }
+                    String firstMode = (shareRoute != null && shareRoute.mode != null && shareRoute.mode.length() > 0)
+                            ? shareRoute.mode : mode;
+                    modeList.add(firstMode);
+                    for (String m : ("motor".equals(firstMode) ? new String[]{"car", "bike", "walk"} : new String[]{firstMode, "car", "bike", "walk"})) {
+                        if (!modeList.contains(m)) modeList.add(m);
                     }
 
                     AmapNav.RoutePlan rp = null;
