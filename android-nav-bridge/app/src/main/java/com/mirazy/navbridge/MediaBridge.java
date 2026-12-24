@@ -3,6 +3,7 @@ package com.mirazy.navbridge;
 import android.content.ComponentName;
 import android.content.Context;
 import android.graphics.Bitmap;
+import android.media.MediaMetadata;
 import android.media.session.MediaController;
 import android.media.session.MediaSession;
 import android.media.session.MediaSessionManager;
@@ -35,7 +36,7 @@ public class MediaBridge {
             if (ctrls != null) {
                 for (MediaController c : ctrls) {
                     PlaybackState st = c.getPlaybackState();
-                    MediaSession.Metadata md = c.getMetadata();
+                    MediaMetadata md = c.getMetadata();
                     if (st != null && st.getState() == PlaybackState.STATE_PLAYING) {
                         best = c; break;
                     }
@@ -50,15 +51,15 @@ public class MediaBridge {
                 NavStore.musicPlaying = false;
                 return;
             }
-            MediaSession.Metadata md = best.getMetadata();
+            MediaMetadata md = best.getMetadata();
             PlaybackState st = best.getPlaybackState();
-            String title = md != null ? text(md, MediaSession.Metadata.METADATA_KEY_TITLE) : "";
-            String artist = md != null ? text(md, MediaSession.Metadata.METADATA_KEY_ARTIST) : "";
+            String title = md != null ? text(md, MediaMetadata.METADATA_KEY_TITLE) : "";
+            String artist = md != null ? text(md, MediaMetadata.METADATA_KEY_ARTIST) : "";
             String lyric = md != null ? text(md, "lyric") : "";
             Bitmap cover = null;
             if (md != null) {
-                cover = md.getBitmap(MediaSession.Metadata.METADATA_KEY_ART);
-                if (cover == null) cover = md.getBitmap(MediaSession.Metadata.METADATA_KEY_ALBUM_ART);
+                cover = md.getBitmap(MediaMetadata.METADATA_KEY_ART);
+                if (cover == null) cover = md.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART);
             }
             boolean playing = st != null && st.getState() == PlaybackState.STATE_PLAYING;
             NavStore.musicTitle = title;
@@ -97,7 +98,7 @@ public class MediaBridge {
         }
     }
 
-    private static String text(MediaSession.Metadata md, String key) {
+    private static String text(MediaMetadata md, String key) {
         try {
             CharSequence cs = md.getText(key);
             return cs == null ? "" : cs.toString().trim();
