@@ -577,6 +577,8 @@ public class MainActivity extends Activity {
                     NavStore.lastAmapMsg = "起点 " + String.format("%.4f, %.4f", origin[0], origin[1]) + " → 终点「" + dName + "」，请求高德路线中…";
                     AmapNav.RoutePlan rp = AmapNav.planRoute(key, mode, origin[0], origin[1], dLonGcj, dLatGcj, dName);
                     BridgeService.currentTracker = new AmapNav.Tracker(rp);
+                    NavStore.lat = origin[0]; NavStore.lon = origin[1];
+                    NavStore.hasGps = true; NavStore.lastGpsTs = System.currentTimeMillis();
                     NavStore.lastAmapMsg = "算路成功：到「" + rp.name + "」全程 " + String.format(java.util.Locale.US, "%.1f", rp.totalM / 1000.0)
                             + "km（约 " + Math.max(1, rp.totalDurS / 60) + " 分钟，" + rp.steps.size() + " 个导航路段）";
                     sendServiceAction(BridgeService.ACTION_BEGIN_SESSION, NavStore.transport, true);
@@ -614,12 +616,12 @@ public class MainActivity extends Activity {
             if (lm == null || checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) return null;
 
             Location best = null;
-            String[] provs = {LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER};
+            String[] provs = {LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER};
             long now = System.currentTimeMillis();
             for (String pr : provs) {
                 try {
                     Location l = lm.getLastKnownLocation(pr);
-                    if (l != null && now - l.getTime() < 3 * 60 * 1000L) {
+                    if (l != null && now - l.getTime() < 30 * 60 * 1000L) {
                         if (best == null || l.getTime() > best.getTime()) best = l;
                     }
                 } catch (Exception ignored) {}
@@ -641,6 +643,7 @@ public class MainActivity extends Activity {
             };
             try { lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 500L, 0f, oneShot); } catch (Exception ignored) {}
             try { lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 1000L, 0f, oneShot); } catch (Exception ignored) {}
+            try { lm.requestLocationUpdates(LocationManager.PASSIVE_PROVIDER, 500L, 0f, oneShot); } catch (Exception ignored) {}
             latch.await(timeoutSec, TimeUnit.SECONDS);
             lm.removeUpdates(oneShot);
             synchronized (result) {
@@ -704,7 +707,11 @@ public class MainActivity extends Activity {
         }
         sb.append('\n');
         sb.append("【推送统计】成功 ").append(NavStore.pushOk).append(" / 失败 ").append(NavStore.pushFail).append('\n');
-        sb.append(NavStore.lastPushMsg).append("\n\n");
+        sb.append(NavStore.lastPushMsg).append("\n");
+        if (NavStore.bleConnected && NavStore.pushOk == 0) {
+            sb.append("【说明】蓝牙通道已通（副屏正在收心跳）。填好 Key、输入目的地、点上方绿色「开始导航」算路成功后会立刻下发白线/转向/温度/海拔。\n");
+        }
+        sb.append('\n');
         sb.append("【路线与推进】\n").append(NavStore.navSummary).append("\n\n");
         sb.append("【高德接口】\n").append(NavStore.lastAmapMsg).append("\n\n");
         sb.append("【手机 GPS】\n").append(NavStore.gpsText);

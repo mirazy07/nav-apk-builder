@@ -395,6 +395,26 @@ public class BleClient {
         pumpWrites();
     }
 
+    public void sendBatch(byte[] snap, byte[] route, byte[] map) {
+        if (!isReady()) return;
+        ioExec.execute(new Runnable() {
+            @Override public void run() {
+                synchronized (BleClient.this) {
+                    if (!servicesReady) return;
+                    java.util.Iterator<byte[]> it = writeQueue.iterator();
+                    while (it.hasNext()) {
+                        byte[] f = it.next();
+                        if (f != null && f.length >= 3 && f[2] != BleProtocol.TYPE_CONN) it.remove();
+                    }
+                    if (snap != null) enqueueFramesLocked(BleProtocol.TYPE_SNAP, snap);
+                    if (route != null) enqueueFramesLocked(BleProtocol.TYPE_ROUTE, route);
+                    if (map != null) enqueueFramesLocked(BleProtocol.TYPE_MAP, map);
+                    pumpWrites();
+                }
+            }
+        });
+    }
+
     public void sendSnapshot(byte[] payload) {
         if (!isReady()) return;
         ioExec.execute(new Runnable() {

@@ -80,7 +80,7 @@ public class BridgeService extends Service {
             NavStore.lon = loc.getLongitude();
             if (loc.hasSpeed()) NavStore.speedKmh = loc.getSpeed() * 3.6f;
             else NavStore.speedKmh = Math.max(0f, NavStore.speedKmh * 0.8f);
-            if (loc.hasAltitude()) NavStore.alt = (float) loc.getAltitude();
+            if (loc.hasAltitude()) { NavStore.alt = (float) loc.getAltitude(); NavStore.hasAlt = true; }
             if (loc.hasBearing() && NavStore.speedKmh > 2f) NavStore.hdg = loc.getBearing();
             NavStore.lastGpsTs = System.currentTimeMillis();
             NavStore.gpsText = String.format(java.util.Locale.US, "%.5f, %.5f（车速 %.0f km/h，海拔 %.0f m）",
@@ -248,13 +248,14 @@ public class BridgeService extends Service {
             LocationManager lm = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
             if (lm == null) return;
             lm.removeUpdates(locListener);
-            lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, locListener);
-            try { lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 2000L, 0f, locListener); } catch (Exception ignored) {}
-            Location last = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER);
-            if (last == null || lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER) != null
-                    && (last.getTime() < lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER).getTime())) {
-                Location nl = lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER);
-                if (nl != null) last = nl;
+            String[] provs = {LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER};
+            Location last = null;
+            for (String pr : provs) {
+                try { lm.requestLocationUpdates(pr, 1000L, 0f, locListener); } catch (Throwable ignored) {}
+                try {
+                    Location l = lm.getLastKnownLocation(pr);
+                    if (l != null && (last == null || l.getTime() > last.getTime())) last = l;
+                } catch (Throwable ignored) {}
             }
             if (last != null) locListener.onLocationChanged(last);
         } catch (Throwable t) {
@@ -282,10 +283,13 @@ public class BridgeService extends Service {
         updatePhoneIp();
 
         long now = System.currentTimeMillis();
-        if (now - lastTempFetch > 10 * 60 * 1000L && NavStore.hasGps) {
+        AmapNav.Tracker trTemp = currentTracker;
+        final double tLat = NavStore.hasGps ? NavStore.lat : (trTemp != null && trTemp.plan != null && trTemp.plan.lats.length > 0 ? trTemp.plan.lats[0] : 0);
+        final double tLon = NavStore.hasGps ? NavStore.lon : (trTemp != null && trTemp.plan != null && trTemp.plan.lons.length > 0 ? trTemp.plan.lons[0] : 0);
+        if (tLat != 0 && (!hasTemp || now - lastTempFetch > 5 * 60 * 1000L) && now - lastTempFetch > 20000L) {
             lastTempFetch = now;
             netExec.submit(new Runnable() {
-                @Override public void run() { fetchTemp(); }
+                @Override public void run() { fetchTemp(tLat, tLon); }
             });
         }
 
@@ -299,13 +303,11 @@ public class BridgeService extends Service {
         int routePairs = 0;
 
         if (tr != null && tr.plan != null) {
-            if (!NavStore.hasGps) {
-                NavStore.navSummary = "已规划路线到「" + tr.plan.name + "」，正在等待手机 GPS 定位信号…";
-                return;
-            }
-            // GPS 是否带有效方向：用 speed 或 hdg 判断
-            boolean hasBearing = NavStore.speedKmh > 2f;
-            AmapNav.Tracker.Out out = tr.update(NavStore.lat, NavStore.lon, NavStore.hdg, hasBearing, NavStore.speedKmh);
+            boolean gpsOk = NavStore.hasGps;
+            double useLat = gpsOk ? NavStore.lat : tr.plan.lats[0];
+            double useLon = gpsOk ? NavStore.lon : tr.plan.lons[0];
+            boolean hasBearing = gpsOk && NavStore.speedKmh > 2f;
+            AmapNav.Tracker.Out out = tr.update(useLat, useLon, NavStore.hdg, hasBearing, NavStore.speedKmh);
             turn = out.turn;
             dist = out.dist;
             road = out.road != null ? out.road : "";
@@ -319,8 +321,9 @@ public class BridgeService extends Service {
                     (int) out.remainingM, turnCn(turn), dist,
                     road.length() > 0 ? " · " + road : "", out.arrived ? " · 即将到达" : "",
                     tr.rerouteCount, out.crossTrackM > 40 ? " · 当前离路线 " + (int) out.crossTrackM + "m" : "");
+            if (!gpsOk) NavStore.navSummary = "[已下发路线预览，正在等手机 GPS 跟车] " + NavStore.navSummary;
 
-            if (out.crossTrackM > 48.0 && tr.offRouteCount >= 5 && now - lastRerouteAttemptMs > 45000L) {
+            if (gpsOk && out.crossTrackM > 48.0 && tr.offRouteCount >= 5 && now - lastRerouteAttemptMs > 45000L) {
                 lastRerouteAttemptMs = now;
                 triggerReroute(tr);
             }
@@ -356,11 +359,11 @@ public class BridgeService extends Service {
             return;
         }
         try {
-            bleClient.sendSnapshot(BleProtocol.packSnapshot(turn, dist, (int) Math.round(NavStore.speedKmh),
-                    (int) Math.round(NavStore.alt), (int) Math.round(tempC), hasTemp, hdg, 2.2f, road, false));
-            bleClient.sendRoute(BleProtocol.packRoute(routeXY, routePairs, hdg, 2.2f));
-            byte[] mapBin = BleProtocol.packMapScene(roadsJson);
-            bleClient.sendMapScene(mapBin);
+            byte[] snap = BleProtocol.packSnapshot(turn, dist, (int) Math.round(NavStore.speedKmh),
+                    (int) Math.round(NavStore.alt), (int) Math.round(tempC), hasTemp, hdg, 2.2f, road, false);
+            byte[] route = BleProtocol.packRoute(routeXY, routePairs, hdg, 2.2f);
+            byte[] mapBin = (tickCounter == 1 || tickCounter % 3 == 0) ? BleProtocol.packMapScene(roadsJson) : null;
+            bleClient.sendBatch(snap, route, mapBin);
 
             NavStore.pushOk++;
             NavStore.lastPushMs = System.currentTimeMillis() - t0;
@@ -458,6 +461,7 @@ public class BridgeService extends Service {
                 HttpURLConnection c = null;
                 try {
                     c = (HttpURLConnection) new URL("http://" + boardIp + ":" + boardPort + "/stop").openConnection(Proxy.NO_PROXY);
+                    c.setRequestMethod("GET");
                     c.setConnectTimeout(2000);
                     c.setReadTimeout(2000);
                     c.getResponseCode();
@@ -496,26 +500,62 @@ public class BridgeService extends Service {
         });
     }
 
-    private void fetchTemp() {
+    private void fetchTemp(double flat, double flon) {
         HttpURLConnection c = null;
         try {
-            String u = "https://api.open-meteo.com/v1/forecast?latitude=" + NavStore.lat + "&longitude=" + NavStore.lon + "&current=temperature_2m";
+            String u = "https://api.open-meteo.com/v1/forecast?latitude=" + flat + "&longitude=" + flon + "&current=temperature_2m";
             c = (HttpURLConnection) new URL(u).openConnection(Proxy.NO_PROXY);
-            c.setConnectTimeout(6000);
-            c.setReadTimeout(6000);
+            c.setConnectTimeout(4500);
+            c.setReadTimeout(5000);
             InputStream in = c.getInputStream();
             ByteArrayOutputStream bos = new ByteArrayOutputStream();
             byte[] buf = new byte[4096];
             int r;
             while ((r = in.read(buf)) != -1) bos.write(buf, 0, r);
             in.close();
-            tempC = new JSONObject(new String(bos.toByteArray(), StandardCharsets.UTF_8))
-                    .getJSONObject("current").getDouble("temperature_2m");
+            JSONObject root = new JSONObject(new String(bos.toByteArray(), StandardCharsets.UTF_8));
+            tempC = root.getJSONObject("current").getDouble("temperature_2m");
             hasTemp = true;
-        } catch (Exception ignored) {
+            lastTempFetch = System.currentTimeMillis();
+            double elev = root.optDouble("elevation", Double.NaN);
+            if (!NavStore.hasAlt && !Double.isNaN(elev) && elev > -500) NavStore.alt = (float) elev;
+            return;
+        } catch (Exception e) {
+            lastTempFetch = System.currentTimeMillis() - 5 * 60 * 1000L + 20000L; // 20秒后重试
         } finally {
             if (c != null) c.disconnect();
         }
+        // 备用：高德天气（与算路共用 Web服务 Key，国内更稳）
+        try {
+            String key = getSharedPreferences("navbridge", MODE_PRIVATE).getString("amap_key", "").trim();
+            if (key.length() > 0) {
+                String rg = new String(httpGetShort("https://restapi.amap.com/v3/geocode/regeo?key=" + key + "&location=" + flon + "," + flat), StandardCharsets.UTF_8);
+                JSONObject rj = new JSONObject(rg);
+                if ("1".equals(rj.optString("status"))) {
+                    String adcode = rj.getJSONObject("regeocode").optString("adcode", "");
+                    if (adcode.length() > 0) {
+                        String wr = new String(httpGetShort("https://restapi.amap.com/v3/weather/weatherInfo?city=" + adcode + "&extensions=base&key=" + key), StandardCharsets.UTF_8);
+                        JSONArray lives = new JSONObject(wr).optJSONArray("lives");
+                        if (lives != null && lives.length() > 0) {
+                            tempC = lives.getJSONObject(0).optDouble("temperature", 0);
+                            hasTemp = true;
+                            lastTempFetch = System.currentTimeMillis();
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private static byte[] httpGetShort(String u) throws Exception {
+        HttpURLConnection c = (HttpURLConnection) new URL(u).openConnection(Proxy.NO_PROXY);
+        c.setConnectTimeout(4000); c.setReadTimeout(4000);
+        InputStream in = c.getInputStream();
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        byte[] buf = new byte[2048]; int r;
+        while ((r = in.read(buf)) != -1) bos.write(buf, 0, r);
+        in.close(); c.disconnect();
+        return bos.toByteArray();
     }
 
     private static String turnCn(String t) {
