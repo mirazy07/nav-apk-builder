@@ -51,7 +51,7 @@ public class MainActivity extends Activity {
     private EditText ipInput, keyInput, destInput;
     private LinearLayout poisBox;
     private TextView statusText, selectedPoiText;
-    private Button btnBle, btnWifi, btnBike, btnCar, btnWalk, btnMotor;
+    private Button btnBle, btnWifi, btnBike, btnCar, btnWalk, btnMotor, btnMirror;
 
     private String mode = "bike";
     private AmapNav.Poi selectedPoi = null;
@@ -71,6 +71,7 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         sp = getSharedPreferences("navbridge", MODE_PRIVATE);
         mode = sp.getString("mode", "bike");
+        NavStore.mirrorAmapEnabled = sp.getBoolean("mirror_amap", false);
 
         ScrollView sv = new ScrollView(this);
         sv.setBackgroundColor(Color.rgb(244, 246, 250));
@@ -208,6 +209,16 @@ public class MainActivity extends Activity {
         btnWalk.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { setMode("walk"); } });
         btnMotor.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { setMode("motor"); } });
 
+        btnMirror = mkBtn("", Color.rgb(44, 62, 90), 14);
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mlp.topMargin = dp(8);
+        btnMirror.setLayoutParams(mlp);
+        root.addView(btnMirror);
+        refreshMirrorBtn();
+        btnMirror.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { setMirrorAmap(!NavStore.mirrorAmapEnabled); }
+        });
+
         LinearLayout dRow = new LinearLayout(this);
         dRow.setOrientation(LinearLayout.HORIZONTAL);
         dRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -253,6 +264,9 @@ public class MainActivity extends Activity {
         root.addView(bStop);
         bStop.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
+                NavStore.mirrorAmapEnabled = false;
+                sp.edit().putBoolean("mirror_amap", false).apply();
+                refreshMirrorBtn();
                 sendServiceAction(BridgeService.ACTION_STOP_SESSION, null, false);
                 Toast.makeText(MainActivity.this, "已结束导航，副屏约 2 秒内退回横屏主页", Toast.LENGTH_SHORT).show();
             }
@@ -617,8 +631,44 @@ public class MainActivity extends Activity {
         return s.length() > 14 ? s.substring(0, 14) + "…" : s;
     }
 
+    private void refreshMirrorBtn() {
+        if (btnMirror == null) return;
+        boolean on = NavStore.mirrorAmapEnabled;
+        recolorButton(btnMirror, on ? "高德App同步：开（去高德地图导航即可）" : "高德App同步：关（点开启，不用算路直接跟高德）",
+                on ? Color.rgb(26, 127, 75) : Color.rgb(90, 100, 115));
+    }
+
+    private void setMirrorAmap(boolean on) {
+        NavStore.mirrorAmapEnabled = on;
+        sp.edit().putBoolean("mirror_amap", on).apply();
+        refreshMirrorBtn();
+        if (!on) {
+            sendServiceAction(BridgeService.ACTION_STOP_SESSION, null, false);
+            toast("已关闭高德App同步");
+            return;
+        }
+        requestPermissionsIfNeeded();
+        String flat = android.provider.Settings.Secure.getString(getContentResolver(), "enabled_notification_listeners");
+        boolean hasNotif = flat != null && flat.contains(getPackageName());
+        if ("ble".equals(NavStore.transport)) ensureBluetoothOn();
+        sendServiceAction(BridgeService.ACTION_BEGIN_SESSION, NavStore.transport, true);
+        if (!hasNotif) {
+            toast("请勾选「副屏导航」的通知使用权（高德通知同步和音乐封面/切歌都需要）");
+            try {
+                startActivity(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"));
+            } catch (Throwable t) {
+                toast("未找到通知使用权设置页，请在系统设置→应用→特殊权限里手动开启");
+            }
+        } else {
+            toast("已开启高德App同步：现在直接在高德地图里开始导航即可");
+        }
+    }
+
     private void startNavAsync() {
         if (busy) return;
+        NavStore.mirrorAmapEnabled = false;
+        sp.edit().putBoolean("mirror_amap", false).apply();
+        refreshMirrorBtn();
         final String key = keyInput.getText().toString().trim();
         final String destText = destInput.getText().toString().trim();
         boolean motorNoKey = "motor".equals(mode) && key.length() == 0

@@ -16,9 +16,9 @@ public class NavParser {
     }
 
     private static final Pattern P_DIST_MANEUVER = Pattern.compile(
-            "(\\d+(?:\\.\\d+)?)\\s*(公里|千米|km|KM|Km|米|m|M)\\s*(?:后|之后|后，|,|，|：|:)?\\s*(左转|右转|向左转|向右转|左前方|右前方|掉头|调头|靠左|靠右|进入|驶入|直行)");
+            "(\\d+(?:\\.\\d+)?)\\s*(公里|千米|km|KM|Km|米|m|M)\\s*(?:之后|后|，|,|：|:)?\\s*(向左前方|向右前方|左转|右转|向左转|向右转|左前方|右前方|掉头|调头|靠左|靠右|进入|驶入|直行)");
     private static final Pattern P_QIANFANG_DIST = Pattern.compile(
-            "(?:前方|距|距离)\\s*(\\d+(?:\\.\\d+)?)\\s*(公里|千米|km|KM|Km|米|m|M)");
+            "(?:前方|距|距离)[^0-9]{0,6}?(\\d+(?:\\.\\d+)?)\\s*(公里|千米|km|KM|Km|米|m|M)");
     private static final Pattern P_ROAD1 = Pattern.compile(
             "(?:进入|驶入|转入|行驶至|沿|沿着|前往)\\s*([\\u4e00-\\u9fa5A-Za-z0-9]{1,12}(?:路|街|大道|巷|桥|高速|公路|环线|隧道|辅路|道))");
     private static final Pattern P_ROAD2 = Pattern.compile(
@@ -88,15 +88,15 @@ public class NavParser {
     private static String maneuverToTurn(String s) {
         if (s == null) return "straight";
         if (s.contains("掉头") || s.contains("调头")) return "uturn";
-        if (s.contains("左转") || s.contains("左前方") || s.contains("向左")) return "left";
-        if (s.contains("右转") || s.contains("右前方") || s.contains("向右")) return "right";
+        if (s.contains("左转") || s.contains("左前") || s.contains("靠左") || s.contains("向左")) return "left";
+        if (s.contains("右转") || s.contains("右前") || s.contains("靠右") || s.contains("向右")) return "right";
         return "straight";
     }
 
     private static String detectTurnKeyword(String s) {
         if (s.contains("掉头") || s.contains("调头")) return "uturn";
-        if (s.contains("左转") || s.contains("左前方")) return "left";
-        if (s.contains("右转") || s.contains("右前方")) return "right";
+        if (s.contains("左转") || s.contains("左前") || s.contains("靠左")) return "left";
+        if (s.contains("右转") || s.contains("右前") || s.contains("靠右")) return "right";
         if (s.contains("到达目的地") || s.contains("到达终点")) return "arrive";
         return null;
     }

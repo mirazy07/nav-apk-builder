@@ -2,7 +2,7 @@ package com.mirazy.navbridge;
 
 /** 跨服务共享的最新状态（内存 volatile） */
 public class NavStore {
-    public static final String APP_VER = "3.1";
+    public static final String APP_VER = "3.2";
 
     // 保留兼容字段（旧解析类引用，v2.0 主流程不依赖通知）
     public static volatile NavParser.Result latestNav = null;
@@ -57,5 +57,6 @@ public class NavStore {
     public static volatile long musicTs = 0L;
 
     // 测试模式截止时间（由电脑测试或内部调用使用）
+    public static volatile boolean mirrorAmapEnabled = false;
     public static volatile long testModeUntil = 0L;
 }

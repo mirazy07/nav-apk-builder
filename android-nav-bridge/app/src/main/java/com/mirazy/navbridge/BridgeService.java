@@ -340,6 +340,76 @@ public class BridgeService extends Service {
             });
         }
 
+    private boolean mirrorStopSent = false;
+    private boolean mirrorMapCleared = false;
+
+    // 高德 App 通知镜像模式（借鉴 navHUD）：直接在高德 App 里导航，通知栏实时映射到副屏小卡与细条
+    private void tickMirrorPush(long now) {
+        NavParser.Result nr = NavStore.latestNav;
+        if (nr != null && now - nr.ts < 15000L) {
+            if (!mirrorMapCleared) {
+                mirrorMapCleared = true;
+                if ("ble".equals(transport) && bleClient != null && bleClient.isReady()) {
+                    try { bleClient.sendRoute(BleProtocol.packRoute(new int[0], 0, NavStore.hdg, 2.2f)); } catch (Throwable ignored) {}
+                    try { bleClient.sendMapScene(new byte[]{1, 0}); } catch (Throwable ignored) {}
+                }
+            }
+            String mturn = nr.turn != null ? nr.turn : "straight";
+            int mdist = Math.max(0, nr.dist);
+            String mroad = nr.road != null ? nr.road : "";
+            float mhdg = NavStore.hdg;
+            int eh = -1, em = 0;
+            if (nr.eta != null) {
+                String[] ep = nr.eta.split(":");
+                if (ep.length == 2) {
+                    try { eh = Integer.parseInt(ep[0].trim()); em = Integer.parseInt(ep[1].trim()); } catch (Throwable ignored) {}
+                }
+            }
+            baseDist = mdist; baseDistTs = now; smoothValid = true;
+            smoothTurn = mturn; smoothRoad = mroad; smoothHdg = mhdg;
+            smoothEtaH = eh; smoothEtaM = em;
+            smoothRemM = 0; smoothRemS = 0; smoothProgress = 0;
+            mirrorStopSent = false;
+
+            if ("ble".equals(transport)) {
+                if (bleClient != null && bleClient.isReady()) {
+                    byte[] snap = BleProtocol.packSnapshotEx(mturn, mdist,
+                            (int) Math.round(NavStore.speedKmh), (int) Math.round(NavStore.alt),
+                            (int) Math.round(tempC), hasTemp, mhdg, 2.2f, mroad, false,
+                            0, 0, 0, Math.max(0, eh), Math.max(0, em));
+                    bleClient.sendSnapshot(snap);
+                    NavStore.pushOk++;
+                    NavStore.lastPushMsg = "高德App同步推送中 · 成功 " + NavStore.pushOk;
+                } else {
+                    NavStore.lastPushMsg = "已收到高德通知 · 等待副屏 BLE 连接";
+                }
+            } else {
+                pushWifi(mturn, mdist, mroad, nr.eta != null ? nr.eta : "", mhdg, new int[0], 0, new JSONArray(), now);
+            }
+            NavStore.navSummary = "高德App同步：" + turnCn(mturn) + " " + mdist + "米"
+                    + (mroad.length() > 0 ? " · " + mroad : "")
+                    + (nr.eta != null && nr.eta.length() > 0 ? " · 预计" + nr.eta : "");
+        } else if (!mirrorStopSent) {
+            mirrorStopSent = true;
+            smoothValid = false;
+            mirrorMapCleared = false;
+            if ("ble".equals(transport)) {
+                if (bleClient != null && bleClient.isReady()) {
+                    bleClient.sendSnapshot(BleProtocol.packSnapshot("straight", 0, 0, (int) Math.round(NavStore.alt),
+                            (int) Math.round(tempC), hasTemp, 0f, 2.2f, "", true));
+                }
+            } else {
+                postWifiStop();
+            }
+            NavStore.navSummary = "高德App同步已开启：请直接在「高德地图」App 里开始导航，副屏会自动跟随（通知消失 15 秒自动回主页）";
+        }
+    }
+
+        if (NavStore.mirrorAmapEnabled) {
+            tickMirrorPush(now);
+            return;
+        }
+
         AmapNav.Tracker tr = currentTracker;
         String turn = "straight";
         int dist = 300;
