@@ -398,20 +398,43 @@ public class MainActivity extends Activity {
         startBleScanNow();
     }
 
+    private volatile boolean permSettingsPending = false;
+
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode != 42) return;
         boolean ok = blePermsGranted();
-        if (pendingBleScan) {
-            pendingBleScan = false;
-            if (ok) {
-                startBleScanNow();
-            } else {
-                NavStore.bleStatus = "蓝牙权限被拒绝：请到 系统设置 → 应用 → 副屏导航 → 权限 中开启「附近的设备/蓝牙」后重试";
-                refreshStatus();
-                Toast.makeText(this, "蓝牙权限未允许，无法扫描", Toast.LENGTH_LONG).show();
-            }
+        pendingBleScan = false;
+        if (ok) {
+            startBleScanNow();
+            return;
+        }
+        boolean canAskAgain = Build.VERSION.SDK_INT < 31
+                || shouldShowRequestPermissionRationale(Manifest.permission.BLUETOOTH_CONNECT);
+        if (!canAskAgain) {
+            NavStore.bleStatus = "蓝牙权限被系统关闭（未弹窗）：请在系统设置中允许「附近的设备/蓝牙」";
+            refreshStatus();
+            new AlertDialog.Builder(this)
+                    .setTitle("需要允许蓝牙权限")
+                    .setMessage("系统已拒绝弹窗授权（可能勾选了不再询问）。\n\n点「去开启」后进入应用详情页 → 权限 → 开启「附近的设备/蓝牙」，返回本 App 会自动继续扫描副屏。")
+                    .setPositiveButton("去开启", new android.content.DialogInterface.OnClickListener() {
+                        @Override public void onClick(android.content.DialogInterface d, int which) {
+                            permSettingsPending = true;
+                            try {
+                                Intent it = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                        Uri.parse("package:" + getPackageName()));
+                                startActivity(it);
+                            } catch (Exception e) {
+                                toast("无法打开系统设置：" + e.getMessage());
+                            }
+                        }
+                    })
+                    .setNegativeButton("取消", null)
+                    .show();
+        } else {
+            NavStore.bleStatus = "蓝牙权限被拒绝：请再点一次「扫描并连接副屏蓝牙」并点「允许」";
+            refreshStatus();
         }
     }
 
@@ -698,9 +721,11 @@ public class MainActivity extends Activity {
         refreshMirrorBtn();
         final String key = keyInput.getText().toString().trim();
         final String destText = destInput.getText().toString().trim();
-        boolean motorNoKey = "motor".equals(mode) && key.length() == 0
-                && (parseLonLat(destText) != null || shareRoute != null);
-        if (key.length() == 0 && !motorNoKey) { toast("请先填写高德「Web服务」Key（摩托·网页模式直接填“经度,纬度”可免 Key）"); return; }
+        boolean coordOrShareNoKey = shareRoute != null || parseLonLat(destText) != null;
+        if (key.length() == 0 && !coordOrShareNoKey) {
+            toast("直接输地名搜索需有效 Web服务 Key；粘贴高德分享链接或填“经度,纬度”可免 Key 导航");
+            return;
+        }
         if (selectedPoi == null && destText.length() == 0) { toast("请先输入目的地"); return; }
 
         sp.edit().putString("amap_key", key).apply();
@@ -781,7 +806,6 @@ public class MainActivity extends Activity {
                             continue;
                         }
                         for (String m : modeList) {
-                            if (key.length() == 0 && !"motor".equals(m)) continue;
                             try {
                                 NavStore.lastAmapMsg = "起点(" + on + ") " + String.format(java.util.Locale.US, "%.4f, %.4f", o[0], o[1])
                                         + " → 终点「" + dName + "」，请求高德" + m + "路线中…";
@@ -975,6 +999,14 @@ public class MainActivity extends Activity {
         super.onResume();
         uiHandler.removeCallbacks(ticker);
         uiHandler.post(ticker);
+        if (permSettingsPending) {
+            permSettingsPending = false;
+            if (blePermsGranted()) {
+                toast("蓝牙权限已开启，正在自动扫描 Nav35B…");
+                pendingBleScan = true;
+                startBleFlow();
+            }
+        }
     }
 
     @Override

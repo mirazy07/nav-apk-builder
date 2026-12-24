@@ -630,7 +630,7 @@ public class BridgeService extends Service {
 
     private void triggerReroute(final AmapNav.Tracker oldTr) {
         final String key = getSharedPreferences("navbridge", MODE_PRIVATE).getString("amap_key", "").trim();
-        if (oldTr.plan == null || (key.length() == 0 && !"motor".equals(oldTr.plan.mode))) return;
+        if (oldTr.plan == null) return;
         // 从当前规划路线终点反推 GCJ 目标点
         int n = oldTr.plan.lons.length;
         if (n < 2) return;

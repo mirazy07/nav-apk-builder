@@ -118,10 +118,198 @@ public class AmapNav {
         }
     }
 
-    /** mode: bike / car / walk。终点坐标传 GCJ-02（高德 POI 坐标），起点传 GPS WGS84 */
+    /**
+     * mode: bike / car / walk / motor。终点坐标传 GCJ-02，起点传 GPS WGS84。
+     * Key 有效时优先用高德 Web服务 Key；Key 为空、报 INVALID_USER_KEY(10001)、配额受限或该模式算路失败时，
+     * 自动降级到高德网页免 Key 接口（驾车/摩托/步行），保证分享路线和算路不被 Key 卡死。
+     */
     public static RoutePlan planRoute(String key, String mode, double oLatWgs, double oLonWgs,
                                       double dLonGcj, double dLatGcj, String destLabel) throws Exception {
         if ("motor".equals(mode)) return planMotorWeb(oLatWgs, oLonWgs, dLonGcj, dLatGcj, destLabel);
+
+        Exception keyErr = null;
+        if (key != null && key.trim().length() > 0) {
+            try {
+                return planRouteWithKey(key.trim(), mode, oLatWgs, oLonWgs, dLonGcj, dLatGcj, destLabel);
+            } catch (Exception e) {
+                keyErr = e;
+            }
+        } else {
+            keyErr = new Exception("未填写高德 Key");
+        }
+
+        // 免 Key 网页兜底：优先同模式，骑行再依次尝试摩托两轮路线、步行
+        String[] webCandidates = "bike".equals(mode)
+                ? new String[]{"bike", "walk"} : new String[]{mode, "walk"};
+        StringBuilder webFail = new StringBuilder();
+        for (String wm : webCandidates) {
+            try {
+                RoutePlan rp = "bike".equals(wm)
+                        ? planMotorWeb(oLatWgs, oLonWgs, dLonGcj, dLatGcj, destLabel)
+                        : planWebRoute(wm, oLatWgs, oLonWgs, dLonGcj, dLatGcj, destLabel);
+                rp.mode = mode;
+                return rp;
+            } catch (Exception we) {
+                webFail.append("[").append(wm).append("]").append(we.getMessage()).append(" ");
+            }
+        }
+        throw new Exception("Key算路(" + keyErr.getMessage() + ") 且免Key网页兜底失败：" + webFail);
+    }
+
+    /** 高德网页免 Key 算路（实测免登录可用）：car -> getCarRoutePlan，walk -> getWalkRoutePlan */
+    public static RoutePlan planWebRoute(String webMode, double oLatWgs, double oLonWgs,
+                                         double dLonGcj, double dLatGcj, String destLabel) throws Exception {
+        double[] oGcj = ChinaCoord.wgsToGcj(oLonWgs, oLatWgs);
+        String api = "car".equals(webMode) ? "getCarRoutePlan" : "getWalkRoutePlan";
+        String url = String.format(Locale.US,
+                "https://amap-pc-ssr.amap.com/ssr/api/%s?fromX=%.6f&fromY=%.6f&toX=%.6f&toY=%.6f",
+                api, oGcj[0], oGcj[1], dLonGcj, dLatGcj);
+
+        HttpURLConnection c = null;
+        byte[] raw;
+        try {
+            c = (HttpURLConnection) new URL(url).openConnection();
+            c.setConnectTimeout(10000);
+            c.setReadTimeout(15000);
+            c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36");
+            c.setRequestProperty("Referer", "https://www.amap.com/");
+            int code = c.getResponseCode();
+            if (code != 200) throw new Exception("HTTP " + code);
+            InputStream in = c.getInputStream();
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int r;
+            while ((r = in.read(buf)) != -1) bos.write(buf, 0, r);
+            in.close();
+            raw = bos.toByteArray();
+        } finally {
+            if (c != null) c.disconnect();
+        }
+
+        JSONObject root = new JSONObject(new String(raw, StandardCharsets.UTF_8));
+        if (root.optInt("code", 0) != 1) {
+            throw new Exception("网页" + webMode + "算路 code=" + root.optInt("code", -1));
+        }
+
+        JSONArray stepsFlat = new JSONArray();
+        String roadOverride = null;
+        JSONArray roadsNames = null;
+        JSONObject path0;
+        if ("car".equals(webMode)) {
+            JSONObject data = root.optJSONObject("data");
+            JSONObject route = data != null ? data.optJSONObject("route") : null;
+            JSONArray paths = route != null ? route.optJSONArray("paths") : null;
+            if (paths == null || paths.length() == 0) throw new Exception("驾车网页接口未返回路线");
+            path0 = paths.getJSONObject(0);
+            JSONArray roads = path0.optJSONArray("roads");
+            if (roads != null) {
+                for (int ri = 0; ri < roads.length(); ri++) {
+                    JSONObject rd = roads.optJSONObject(ri);
+                    if (rd == null) continue;
+                    String rname = rd.optString("road_name", "");
+                    JSONArray stArr = rd.optJSONArray("steps");
+                    if (stArr == null) continue;
+                    for (int si = 0; si < stArr.length(); si++) {
+                        JSONObject so = stArr.optJSONObject(si);
+                        if (so == null) continue;
+                        if (roadOverride == null) roadOverride = rname;
+                        JSONObject wrapped = new JSONObject();
+                        wrapped.put("polyline", so.optString("polyline", ""));
+                        wrapped.put("instruction", so.optString("instruction", ""));
+                        wrapped.put("action", so.optString("action", ""));
+                        wrapped.put("road_name", rname);
+                        wrapped.put("dur", so.optString("duration", ""));
+                        stepsFlat.put(wrapped);
+                    }
+                }
+            }
+        } else {
+            JSONArray paths = root.optJSONArray("data");
+            if (paths == null || paths.length() == 0) throw new Exception("步行网页接口未返回路线");
+            path0 = paths.getJSONObject(0);
+            JSONArray stArr = path0.optJSONArray("steps");
+            if (stArr != null) {
+                for (int i = 0; i < stArr.length(); i++) {
+                    JSONObject so = stArr.optJSONObject(i);
+                    if (so != null) stepsFlat.put(so);
+                }
+            }
+        }
+        if (stepsFlat.length() == 0) throw new Exception("网页接口返回空路段");
+
+        RoutePlan rp = new RoutePlan();
+        rp.mode = webMode;
+        rp.name = destLabel != null && destLabel.length() > 0 ? destLabel : "目的地";
+        int dur = (int) path0.optDouble("duration", 0);
+        if (dur <= 0) {
+            JSONObject pc = path0.optJSONObject("cost");
+            dur = pc != null ? pc.optInt("duration", 0) : 0;
+        }
+        rp.totalDurS = dur;
+
+        List<double[]> allPts = new ArrayList<>();
+        for (int i = 0; i < stepsFlat.length(); i++) {
+            JSONObject so = stepsFlat.optJSONObject(i);
+            if (so == null) continue;
+            int before = allPts.size();
+            appendPolyline(allPts, so.optString("polyline", ""));
+            int lastIdx = allPts.size() - 1;
+
+            StepInfo st = new StepInfo();
+            String action = safeStr(so, "action");
+            if ("[]".equals(action)) action = "";
+            JSONObject navi = so.optJSONObject("navi");
+            if (action.length() == 0 && navi != null) action = navi.optString("action", "");
+            String inst = so.optString("instruction", "");
+            String combined = action + " " + inst;
+            if (combined.contains("掉头") || combined.contains("调头")) st.turnType = 3;
+            else if (combined.contains("左转") || combined.contains("左前") || combined.contains("靠左")) st.turnType = 1;
+            else if (combined.contains("右转") || combined.contains("右前") || combined.contains("靠右")) st.turnType = 2;
+            else st.turnType = 0;
+
+            String road = so.optString("road_name", "");
+            int pEnter = inst.indexOf("进入");
+            if (pEnter >= 0) {
+                String after = inst.substring(pEnter + 2).replaceAll("[，,。;；\\s].*$", "");
+                if (after.length() >= 2 && after.length() <= 14) road = after;
+            }
+            st.road = road;
+            st.endM = -Math.max(0, lastIdx);
+            if (lastIdx < before) st.endM = -Math.max(0, before - 1);
+            rp.steps.add(st);
+        }
+        if (allPts.size() < 2) throw new Exception("网页路线坐标点不足");
+
+        int n = allPts.size();
+        rp.lons = new double[n];
+        rp.lats = new double[n];
+        rp.cum = new double[n];
+        double mLon = 111320.0 * Math.cos(Math.toRadians(allPts.get(0)[1]));
+        for (int i = 0; i < n; i++) {
+            rp.lons[i] = allPts.get(i)[0];
+            rp.lats[i] = allPts.get(i)[1];
+            if (i > 0) {
+                rp.cum[i] = rp.cum[i - 1] + Math.hypot((rp.lons[i] - rp.lons[i - 1]) * mLon, (rp.lats[i] - rp.lats[i - 1]) * 110574.0);
+            }
+        }
+        rp.totalM = rp.cum[n - 1];
+        for (StepInfo st : rp.steps) {
+            int idx = (int) Math.round(-st.endM);
+            if (idx < 0) idx = 0;
+            if (idx >= n) idx = n - 1;
+            st.endM = rp.cum[idx];
+        }
+        if (rp.steps.size() > 0) {
+            StepInfo last = rp.steps.get(rp.steps.size() - 1);
+            if (last.turnType == 0) last.turnType = 4;
+            last.endM = rp.totalM;
+        }
+        if (rp.totalDurS <= 0) rp.totalDurS = (int) Math.max(60, rp.totalM / 5.0);
+        return rp;
+    }
+
+    private static RoutePlan planRouteWithKey(String key, String mode, double oLatWgs, double oLonWgs,
+                                              double dLonGcj, double dLatGcj, String destLabel) throws Exception {
         double[] oGcj = ChinaCoord.wgsToGcj(oLonWgs, oLatWgs);
         String origin = String.format(Locale.US, "%.6f,%.6f", oGcj[0], oGcj[1]);
         String dest = String.format(Locale.US, "%.6f,%.6f", dLonGcj, dLatGcj);
