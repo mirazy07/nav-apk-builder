@@ -102,6 +102,10 @@ public class BridgeService extends Service {
     private byte[] cachedCover565 = null;
     private boolean coverSentForSong = false;
     private boolean bleMusicSessionActive = false;
+    private String lastWifiMusicSig = null;
+    private String lastWifiMusicSongKey = null;
+    private boolean wifiCoverSent = false;
+    private long lastWifiMusicMs = 0L;
 
     private final LocationListener locListener = new LocationListener() {
         @Override public void onLocationChanged(Location loc) {
@@ -474,14 +478,19 @@ public class BridgeService extends Service {
             bleMusicSessionActive = false;
             coverSentForSong = false;
         } else {
-            String songKey = NavStore.musicTitle + "|" + NavStore.musicArtist;
+            lastWifiMusicSig = null;
+        }
+        String songKey = NavStore.musicTitle + "|" + NavStore.musicArtist;
+        {
             if (!songKey.equals(lastCoverKey) || NavStore.musicCover != lastCoverSrc) {
                 boolean newSong = !songKey.equals(lastCoverKey);
                 lastCoverKey = songKey;
                 lastCoverSrc = NavStore.musicCover;
                 cachedCover565 = BleProtocol.encodeCover565(NavStore.musicCover);
-                if (newSong) coverSentForSong = false;
+                if (newSong) { coverSentForSong = false; wifiCoverSent = false; }
             }
+        }
+        if (bleReady) {
             String msig = songKey + "|" + NavStore.musicPlaying + "|" + NavStore.musicLyric
                     + "|" + (cachedCover565 != null ? "c1" : "c0");
             boolean songChanged = !songKey.equals(lastMusicSongKey);
@@ -503,6 +512,32 @@ public class BridgeService extends Service {
                 lastMusicSig = msig;
                 lastMusicSongKey = songKey;
             }
+        }
+
+        // WiFi 通道（或 BLE 未就绪兜底）：通过 HTTP POST /music 把歌曲/封面/歌词二进制帧推给副屏
+        if ((!bleReady || "wifi".equals(transport)) && now - lastWifiMusicMs >= 1200L
+                && NavStore.musicTitle.length() > 0) {
+            String wsong = NavStore.musicTitle + "|" + NavStore.musicArtist;
+            boolean wNewSong = !wsong.equals(lastWifiMusicSongKey);
+            String wsig = wsong + "|" + NavStore.musicPlaying + "|" + NavStore.musicLyric
+                    + "|" + (cachedCover565 != null ? "c1" : "c0");
+            if (!wsig.equals(lastWifiMusicSig) || !wifiCoverSent) {
+                lastWifiMusicMs = now;
+                final String tS = NavStore.musicTitle, aS = NavStore.musicArtist, lS = NavStore.musicLyric;
+                final boolean pS = NavStore.musicPlaying;
+                final boolean wantCov = (wNewSong || !wifiCoverSent) && cachedCover565 != null;
+                final byte[] covS = wantCov ? cachedCover565 : null;
+                lastWifiMusicSig = wsig;
+                lastWifiMusicSongKey = wsong;
+                if (wantCov) wifiCoverSent = true;
+                netExec.submit(new Runnable() {
+                    @Override public void run() {
+                        postWifiBytesNow("/music", BleProtocol.packMusic565(tS, aS, lS, pS, covS));
+                    }
+                });
+            }
+        } else if (!bleReady) {
+            wifiCoverSent = false;
         }
 
         AmapNav.Tracker trTemp = currentTracker;
@@ -895,6 +930,27 @@ public class BridgeService extends Service {
                 @Override public void run() { httpGetBoardNow(path); }
             });
         } catch (Throwable ignored) {}
+    }
+
+    /** 向副屏 POST 二进制负载（用于 WiFi /music 帧），强制绕过代理 */
+    private void postWifiBytesNow(String path, byte[] payload) {
+        HttpURLConnection c = null;
+        try {
+            c = (HttpURLConnection) new URL("http://" + boardIp + ":" + boardPort + path).openConnection(Proxy.NO_PROXY);
+            c.setRequestMethod("POST");
+            c.setConnectTimeout(3000);
+            c.setReadTimeout(3500);
+            c.setDoOutput(true);
+            c.setFixedLengthStreamingMode(payload.length);
+            c.setRequestProperty("Content-Type", "application/octet-stream");
+            OutputStream os = c.getOutputStream();
+            os.write(payload);
+            os.close();
+            c.getResponseCode();
+        } catch (Throwable ignored) {
+        } finally {
+            if (c != null) c.disconnect();
+        }
     }
 
     /** 板端 HTTP GET（强制绕过代理，超时 2.5s，调用方须在工作线程） */
