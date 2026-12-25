@@ -2,7 +2,9 @@ package com.mirazy.navbridge;
 
 /** 跨服务共享的最新状态（内存 volatile） */
 public class NavStore {
-    public static final String APP_VER = "3.6";
+    public static final String APP_VER = "3.8";
+    public static volatile String weatherSummary = "尚未拉取天气（默认 Open-Meteo 免 Key）";
+    public static volatile String mapPreviewMsg = "尚未推送多边形地图预览";
 
     // 保留兼容字段（旧解析类引用，v2.0 主流程不依赖通知）
     public static volatile NavParser.Result latestNav = null;

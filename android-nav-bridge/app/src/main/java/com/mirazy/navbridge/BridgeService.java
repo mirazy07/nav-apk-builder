@@ -50,6 +50,11 @@ public class BridgeService extends Service {
     public static final String ACTION_SET_TRANSPORT = "com.mirazy.navbridge.SET_TRANSPORT";
     public static final String ACTION_BEGIN_SESSION = "com.mirazy.navbridge.BEGIN_SESSION";
     public static final String ACTION_STOP_SESSION = "com.mirazy.navbridge.STOP_SESSION";
+    public static final String ACTION_REFRESH_WEATHER = "com.mirazy.navbridge.REFRESH_WEATHER";
+    public static final String ACTION_OPEN_WEATHER = "com.mirazy.navbridge.OPEN_WEATHER";
+    public static final String ACTION_CLOSE_WEATHER = "com.mirazy.navbridge.CLOSE_WEATHER";
+    public static final String ACTION_PUSH_MAP_NOW = "com.mirazy.navbridge.PUSH_MAP_NOW";
+    public static final String ACTION_DEMO_MAP = "com.mirazy.navbridge.DEMO_MAP";
 
     private static final String CH_ID = "nav_bridge_ch";
     private static final int NOTIF_ID = 2002;
@@ -70,6 +75,8 @@ public class BridgeService extends Service {
     private BleClient bleClient;
     private volatile double tempC = 0;
     private volatile boolean hasTemp = false;
+    private volatile float smoothMpp = 2.2f;
+    private static volatile JSONArray g_areasCache = new JSONArray();
     private volatile long lastTempFetch = 0L;
     private long lastRerouteAttemptMs = 0L;
 
@@ -187,27 +194,39 @@ public class BridgeService extends Service {
                 return START_STICKY;
             }
             if (ACTION_SET_TRANSPORT.equals(action)) {
-                if ("ble".equals(transport)) {
-                    ensureBleClient();
-                    if (bleClient != null) bleClient.startAutoConnect();
-                }
+                ensureLoopsRunning();
                 return START_STICKY;
             }
             if (ACTION_STOP_SESSION.equals(action)) {
                 stopSessionAndExit();
                 return START_NOT_STICKY;
             }
+            if (ACTION_REFRESH_WEATHER.equals(action)) {
+                ensureLoopsRunning();
+                WeatherBridge.requestRefresh(this, true);
+                return START_STICKY;
+            }
+            if (ACTION_OPEN_WEATHER.equals(action)) {
+                ensureLoopsRunning();
+                openWeatherPageOnBoard(true);
+                return START_STICKY;
+            }
+            if (ACTION_CLOSE_WEATHER.equals(action)) {
+                openWeatherPageOnBoard(false);
+                return START_STICKY;
+            }
+            if (ACTION_PUSH_MAP_NOW.equals(action) || ACTION_DEMO_MAP.equals(action)) {
+                final boolean demo = ACTION_DEMO_MAP.equals(action);
+                ensureLoopsRunning();
+                netExec.submit(new Runnable() {
+                    @Override public void run() { pushColorMapPreview(demo); }
+                });
+                return START_STICKY;
+            }
 
             // 默认与 ACTION_BEGIN_SESSION：开启导航会话
-            startFg("导航服务运行中 · 通道 " + ("ble".equals(transport) ? "BLE 蓝牙" : "WiFi"));
-            startLocationUpdates();
-            NavStore.bridgeRunning = true;
+            ensureLoopsRunning();
             NavStore.navSessionActive = true;
-            if ("ble".equals(transport)) {
-                ensureBleClient();
-                if (bleClient != null) bleClient.startAutoConnect();
-            }
-            startPushLoop();
         } catch (Throwable t) {
             NavStore.lastPushMsg = "服务异常: " + t.getClass().getSimpleName() + " " + t.getMessage();
         }
@@ -285,6 +304,26 @@ public class BridgeService extends Service {
         }
     }
 
+    private void ensureLoopsRunning() {
+        startFg("副屏导航服务运行中 · 通道 " + ("ble".equals(transport) ? "BLE 蓝牙" : "WiFi"));
+        startLocationUpdates();
+        NavStore.bridgeRunning = true;
+        if ("ble".equals(transport)) {
+            ensureBleClient();
+            if (bleClient != null) bleClient.startAutoConnect();
+        }
+        if (pushExec == null || pushExec.isShutdown()) startPushLoop();
+    }
+
+    private float curMpp() { return smoothMpp; }
+
+    private void updateSmoothMpp() {
+        boolean auto = getSharedPreferences("navbridge", MODE_PRIVATE).getBoolean("auto_mpp", true);
+        if (!auto) { smoothMpp = smoothMpp * 0.7f + 2.2f * 0.3f; return; }
+        float target = (float) Math.min(9.5, Math.max(1.5, 1.55 + NavStore.speedKmh * 0.062));
+        smoothMpp = smoothMpp * 0.78f + target * 0.22f;
+    }
+
     private void startPushLoop() {
         if (pushExec != null) pushExec.shutdownNow();
         pushExec = Executors.newSingleThreadScheduledExecutor();
@@ -336,7 +375,7 @@ public class BridgeService extends Service {
                 if (bleClient != null && bleClient.isReady()) {
                     byte[] snap = BleProtocol.packSnapshotEx(mturn, mdist,
                             (int) Math.round(NavStore.speedKmh), (int) Math.round(NavStore.alt),
-                            (int) Math.round(tempC), hasTemp, mhdg, 2.2f, mroad, false,
+                            (int) Math.round(tempC), hasTemp, mhdg, curMpp(), mroad, false,
                             0, 0, 0, Math.max(0, eh), Math.max(0, em));
                     bleClient.sendSnapshot(snap);
                     NavStore.pushOk++;
@@ -380,7 +419,7 @@ public class BridgeService extends Service {
             if (bleClient != null && bleClient.isReady()) {
                 byte[] snap = BleProtocol.packSnapshotEx(smoothTurn, smoothDist,
                         (int) Math.round(NavStore.speedKmh), (int) Math.round(NavStore.alt),
-                        (int) Math.round(tempC), hasTemp, smoothHdg, 2.2f, smoothRoad, false,
+                        (int) Math.round(tempC), hasTemp, smoothHdg, curMpp(), smoothRoad, false,
                         smoothRemM, smoothRemS, smoothProgress, smoothEtaH, smoothEtaM);
                 bleClient.sendSnapshot(snap);
                 NavStore.pushOk++;
@@ -389,6 +428,10 @@ public class BridgeService extends Service {
         }
         lastFullTickMs = now;
         tickCounter++;
+        updateSmoothMpp();
+        WeatherData wdNow = WeatherBridge.latest;
+        if (wdNow.valid) { tempC = wdNow.tempC10 / 10.0; hasTemp = true; }
+        try { WeatherBridge.tick(this, "ble".equals(transport)); } catch (Throwable ignored) {}
 
         // 1Hz 读取系统媒体会话；歌曲/播放状态变化时经 BLE 下发音乐页（封面仅切歌/封面晚到/重连时发一次，歌词轻量帧保留封面）
         MediaBridge.refresh(this, new android.content.ComponentName(this, NavNotificationListener.class));
@@ -521,8 +564,11 @@ public class BridgeService extends Service {
             final double rLon = NavStore.hasGps ? NavStore.lon : (tr.plan != null && tr.plan.lons.length > 0 ? tr.plan.lons[0] : NavStore.lon);
             netExec.submit(new Runnable() {
                 @Override public void run() {
-                    try { g_roadsCache = MvtMap.getInstance().buildRoadsJson(rLat, rLon, 2.2f); }
-                    catch (Throwable ignored) {}
+                    try {
+                        float m = curMpp();
+                        g_roadsCache = MvtMap.getInstance().buildRoadsJson(rLat, rLon, m);
+                        g_areasCache = MvtMap.getInstance().buildAreasJson(rLat, rLon, m);
+                    } catch (Throwable ignored) {}
                 }
             });
         }
@@ -545,12 +591,17 @@ public class BridgeService extends Service {
             return;
         }
         try {
+            float m = curMpp();
             byte[] snap = BleProtocol.packSnapshotEx(turn, dist, (int) Math.round(NavStore.speedKmh),
-                    (int) Math.round(NavStore.alt), (int) Math.round(tempC), hasTemp, hdg, 2.2f, road, false,
+                    (int) Math.round(NavStore.alt), (int) Math.round(tempC), hasTemp, hdg, m, road, false,
                     smoothRemM, smoothRemS, smoothProgress, smoothEtaH, smoothEtaM);
-            byte[] route = BleProtocol.packRoute(routeXY, routePairs, hdg, 2.2f);
+            byte[] route = BleProtocol.packRoute(routeXY, routePairs, hdg, m);
             byte[] mapBin = (tickCounter == 1 || tickCounter % 3 == 0) ? BleProtocol.packMapScene(roadsJson) : null;
             bleClient.sendBatch(snap, route, mapBin);
+            if (tickCounter == 1 || tickCounter % 6 == 0) {
+                byte[] ab = BleProtocol.packAreas(g_areasCache);
+                bleClient.sendAreas(ab);
+            }
 
             NavStore.pushOk++;
             NavStore.lastPushMs = System.currentTimeMillis() - t0;
@@ -585,7 +636,7 @@ public class BridgeService extends Service {
             j.put("alt", Math.round(NavStore.alt));
             if (hasTemp) j.put("temp", Math.round(tempC));
             j.put("hdg", ((Math.round(hdg) % 360) + 360) % 360);
-            j.put("mpp", 2.2);
+            j.put("mpp", curMpp());
             j.put("manual", false);
 
             JSONArray routeArr = new JSONArray();
@@ -601,6 +652,15 @@ public class BridgeService extends Service {
             }
             JSONArray sendRoads = sliceRoads(roadsJson, Math.max(0, keep));
             j.put("roads", sendRoads);
+
+            if (tickCounter == 1 || tickCounter % 6 == 0) {
+                final String ajs = g_areasCache.toString();
+                if (ajs.length() < 22000) netExec.submit(new Runnable() {
+                    @Override public void run() {
+                        try { postWifiRawNow("{\"areas\":" + ajs + ",\"mpp\":" + curMpp() + "}"); } catch (Throwable ignored) {}
+                    }
+                });
+            }
 
             byte[] body = j.toString().getBytes(StandardCharsets.UTF_8);
             HttpURLConnection c = null;
@@ -732,6 +792,195 @@ public class BridgeService extends Service {
                 }
             }
         } catch (Exception ignored) {}
+    }
+
+    public void sendWeatherBleOnly(WeatherData d) {
+        if (bleClient != null && bleClient.isReady()) {
+            try { bleClient.sendWeather(BleProtocol.packWeather(d)); } catch (Throwable ignored) {}
+        }
+    }
+
+    public void sendWeatherWifiOnly(final WeatherData d) {
+        netExec.submit(new Runnable() {
+            @Override public void run() {
+                try { postWifiRawNow("{\"w\":" + d.toWifiJson().toString() + "}"); } catch (Throwable ignored) {}
+            }
+        });
+    }
+
+    public void pushWeatherNow(WeatherData d) {
+        if (d != null && d.valid) { tempC = d.tempC10 / 10.0; hasTemp = true; }
+        boolean bleOk = bleClient != null && bleClient.isReady();
+        if (bleOk) sendWeatherBleOnly(d);
+        if (!bleOk || "wifi".equals(transport)) sendWeatherWifiOnly(d);
+    }
+
+    public void openWeatherPageOnBoard(final boolean open) {
+        if (bleClient != null && bleClient.isReady()) {
+            try { bleClient.sendUiCmd(open ? 1 : 0); } catch (Throwable ignored) {}
+        }
+        netExec.submit(new Runnable() {
+            @Override public void run() {
+                HttpURLConnection c = null;
+                try {
+                    c = (HttpURLConnection) new URL("http://" + boardIp + ":" + boardPort + "/weather?open=" + (open ? 1 : 0)).openConnection(Proxy.NO_PROXY);
+                    c.setConnectTimeout(2500);
+                    c.setReadTimeout(2500);
+                    c.getResponseCode();
+                } catch (Throwable ignored) {
+                } finally {
+                    if (c != null) c.disconnect();
+                }
+            }
+        });
+        if (open) NavStore.weatherSummary = "已下发「打开副屏天气页」指令（桌面也可下滑进入，点屏循环3页）";
+    }
+
+    private void postWifiRawNow(String json) {
+        HttpURLConnection c = null;
+        try {
+            byte[] body = json.getBytes(StandardCharsets.UTF_8);
+            c = (HttpURLConnection) new URL("http://" + boardIp + ":" + boardPort + "/").openConnection(Proxy.NO_PROXY);
+            c.setRequestMethod("POST");
+            c.setConnectTimeout(3000);
+            c.setReadTimeout(3500);
+            c.setDoOutput(true);
+            c.setFixedLengthStreamingMode(body.length);
+            c.setRequestProperty("Content-Type", "text/plain;charset=UTF-8");
+            OutputStream os = c.getOutputStream();
+            os.write(body);
+            os.close();
+            c.getResponseCode();
+        } catch (Throwable ignored) {
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
+    private static int countAreaKind(JSONArray arr, int kind) {
+        int c = 0;
+        for (int i = 0; i < arr.length(); i++) {
+            org.json.JSONObject o = arr.optJSONObject(i);
+            if (o != null && o.optInt("k", 0) == kind) c++;
+        }
+        return c;
+    }
+
+    private void pushColorMapPreview(boolean demo) {
+        long t0 = System.currentTimeMillis();
+        float m = Math.max(2.2f, curMpp());
+        JSONArray rj = new JSONArray(), aj = new JSONArray();
+        try {
+            if (demo) {
+                rj = syntheticRoads();
+                aj = syntheticAreas();
+            } else {
+                SharedPreferences sp = getSharedPreferences("navbridge", MODE_PRIVATE);
+                double lat = NavStore.hasGps ? NavStore.lat : Double.parseDouble(sp.getString("w_lat", "0"));
+                double lon = NavStore.hasGps ? NavStore.lon : Double.parseDouble(sp.getString("w_lon", "0"));
+                String where = "当前位置周边";
+                if (lat == 0 && lon == 0) {
+                    lat = 23.1291; lon = 113.2644; // 无定位时默认广州市中心演示
+                    where = "广州市中心(未定位)";
+                }
+                MvtMap.getInstance().requestAreaTiles(lat, lon);
+                try { Thread.sleep(2800L); } catch (InterruptedException ignored) {}
+                rj = MvtMap.getInstance().buildRoadsJson(lat, lon, m);
+                aj = MvtMap.getInstance().buildAreasJson(lat, lon, m);
+                if (rj.length() == 0 && aj.length() == 0) {
+                    rj = syntheticRoads(); aj = syntheticAreas();
+                    where = "网络瓦片未就绪·内置演示";
+                }
+                NavStore.mapPreviewMsg = where + "：水系 " + countAreaKind(aj, 1) + " · 绿地 " + countAreaKind(aj, 2)
+                        + " · 建筑 " + countAreaKind(aj, 3) + " · 道路 " + rj.length() + " 条";
+            }
+        } catch (Throwable t) {
+            rj = syntheticRoads(); aj = syntheticAreas();
+            NavStore.mapPreviewMsg = "预览异常改发内置演示：" + t.getMessage();
+        }
+
+        int[] routeXY = {0, 0, 0, 120, 0, 250, 75, 250, 160, 250};
+        int routePairs = routeXY.length / 2;
+        boolean bleSent = false;
+        if (bleClient != null && bleClient.isReady()) {
+            try {
+                bleClient.sendMapScene(BleProtocol.packMapScene(rj));
+                bleClient.sendAreas(BleProtocol.packAreas(aj));
+                bleClient.sendRoute(BleProtocol.packRoute(routeXY, routePairs, NavStore.hdg, m));
+                bleClient.sendSnapshot(BleProtocol.packSnapshotEx("right", 247, (int) Math.round(NavStore.speedKmh),
+                        (int) Math.round(NavStore.alt), (int) Math.round(tempC), hasTemp, NavStore.hdg, m,
+                        "彩色地图预览", false, 1200, 300, 35, 21, 45));
+                if (WeatherBridge.latest.valid) bleClient.sendWeather(BleProtocol.packWeather(WeatherBridge.latest));
+                bleSent = true;
+            } catch (Throwable ignored) {}
+        }
+        if (!bleSent || "wifi".equals(transport)) {
+            pushWifi("right", 247, "彩色地图预览", "", NavStore.hdg, routeXY, routePairs, rj, t0);
+            try {
+                String ajStr = aj.toString();
+                if (ajStr.length() < 24000) postWifiRawNow("{\"areas\":" + ajStr + ",\"mpp\":" + m + "}");
+            } catch (Throwable ignored) {}
+        }
+        if (demo) NavStore.mapPreviewMsg = "已推送离线彩色演示地图（水系/绿地/建筑色块+路线，247m）";
+        NavStore.lastPushMsg = NavStore.mapPreviewMsg + (bleSent ? " · 已经 BLE 下发" : " · 已尝试 WiFi 下发");
+    }
+
+    private static JSONArray syntheticAreas() {
+        JSONArray out = new JSONArray();
+        try {
+            String[][] polys = {
+                    // kind 1 水系横带（S 弯）
+                    {"1", "-700,80", "-350,110", "0,95", "350,140", "700,120", "700,210", "350,230", "0,185", "-350,200", "-700,170"},
+                    // kind 2 公园绿地块
+                    {"2", "-380,-40", "-170,-30", "-160,60", "-370,70"},
+                    {"2", "120,260", "310,240", "330,380", "110,390"},
+                    {"2", "-450,-360", "-250,-370", "-240,-200", "-440,-190"},
+                    {"2", "180,-320", "380,-310", "370,-150", "170,-160"},
+                    // kind 3 建筑街区
+                    {"3", "30,40", "90,40", "90,75", "30,75"},
+                    {"3", "-100,230", "-30,230", "-30,300", "-100,300"},
+                    {"3", "120,40", "200,35", "205,75", "125,80"},
+                    {"3", "-380,-160", "-290,-160", "-290,-90", "-380,-90"},
+                    {"3", "60,-110", "140,-115", "145,-45", "65,-40"}
+            };
+            for (String[] row : polys) {
+                JSONArray p = new JSONArray();
+                for (int i = 1; i < row.length; i++) {
+                    String[] xy = row[i].split(",");
+                    p.put(Integer.parseInt(xy[0])); p.put(Integer.parseInt(xy[1]));
+                }
+                org.json.JSONObject o = new org.json.JSONObject();
+                o.put("k", Integer.parseInt(row[0]));
+                o.put("p", p);
+                out.put(o);
+            }
+        } catch (Throwable ignored) {}
+        return out;
+    }
+
+    private static JSONArray syntheticRoads() {
+        JSONArray out = new JSONArray();
+        try {
+            for (int i = -3; i <= 3; i++) {
+                if (i == 0) continue;
+                int off = i * 110;
+                out.put(roadObj(1, new int[]{off, -600, off, 600}));
+                out.put(roadObj(1, new int[]{-600, off, 600, off}));
+            }
+            out.put(roadObj(4, new int[]{-650, -10, -150, -15, 150, -5, 650, -20}));
+            out.put(roadObj(4, new int[]{-20, -600, -15, 0, -25, 600}));
+            out.put(roadObj(3, new int[]{-600, 420, 600, 400}));
+            out.put(roadObj(3, new int[]{420, -600, 400, 600}));
+        } catch (Throwable ignored) {}
+        return out;
+    }
+
+    private static org.json.JSONObject roadObj(int c, int[] pts) throws Exception {
+        JSONArray p = new JSONArray();
+        for (int v : pts) p.put(v);
+        org.json.JSONObject o = new org.json.JSONObject();
+        o.put("c", c); o.put("p", p);
+        return o;
     }
 
     private static byte[] httpGetShort(String u) throws Exception {

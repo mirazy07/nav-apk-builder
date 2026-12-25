@@ -25,7 +25,11 @@ public class MvtMap {
 
     private static final int MVT_Z = 14;
     private static final String TILE_HOST = "https://tiles.versatiles.org/tiles/osm/";
+    private static final String OFM_TILEJSON = "https://tiles.openfreemap.org/planet";
+    private volatile String ofmTemplate = "";
+    private volatile long ofmTplTry = 0L;
     private final Map<String, List<RoadSeg>> mvtMem = new ConcurrentHashMap<>();
+    private final Map<String, List<RoadSeg>> areaMem = new ConcurrentHashMap<>();
     private final Map<String, Boolean> mvtPending = new ConcurrentHashMap<>();
     private final ExecutorService tilePool = Executors.newFixedThreadPool(3);
 
@@ -43,6 +47,7 @@ public class MvtMap {
     private static class LayerData {
         String name = "";
         List<LineFeature> lines = new ArrayList<>();
+        List<LineFeature> polys = new ArrayList<>();
     }
 
     private static class St {
@@ -167,7 +172,8 @@ public class MvtMap {
             layer.name = lName;
             double nTiles = Math.pow(2, z);
             for (Map<String, Object> rf : raw) {
-                if ((Integer) rf.get("type") != 2) continue; // 仅 LineString
+                int ftype = (Integer) rf.get("type");
+                if (ftype != 2 && ftype != 3) continue; // LineString 或 Polygon
                 LineFeature lf = new LineFeature();
                 @SuppressWarnings("unchecked")
                 List<Integer> tags = (List<Integer>) rf.get("tags");
@@ -210,18 +216,24 @@ public class MvtMap {
                             double lat = Math.toDegrees(Math.atan(Math.sinh(yy)));
                             cur.add(new double[]{lon, lat});
                         }
+                    } else if (cmd == 7) {
+                        // ClosePath：命令字之后不跟坐标参数，仅结束当前环
+                        cur = null;
                     } else {
                         i += cnt * 2;
                     }
                 }
+                int minPts = (ftype == 3) ? 3 : 2;
                 for (List<double[]> part : partsList) {
-                    if (part.size() >= 2) {
+                    if (part.size() >= minPts) {
                         double[][] arr = new double[part.size()][];
                         for (int k = 0; k < part.size(); k++) arr[k] = part.get(k);
                         lf.parts.add(arr);
                     }
                 }
-                if (lf.parts.size() > 0) layer.lines.add(lf);
+                if (lf.parts.size() > 0) {
+                    if (ftype == 3) layer.polys.add(lf); else layer.lines.add(lf);
+                }
             }
             out.add(layer);
         }
@@ -231,14 +243,14 @@ public class MvtMap {
 
     private static boolean skipKind(String k) {
         if (k == null) return true;
-        return k.matches("^(subway|rail|tram|narrow_gauge|light_rail|monorail|funicular|footway|steps|path|cycleway|corridor|elevator|bridleway|ski)$");
+        return k.matches("^(subway|rail|railway|tram|narrow_gauge|light_rail|monorail|funicular|footway|steps|path|track|platform|ferry|cycleway|corridor|elevator|bridleway|ski)$");
     }
 
     private static int kindCls(String k) {
         String s = k == null ? "" : k.toLowerCase();
         if (s.matches("^(motorway|trunk|primary).*")) return 4;
         if (s.matches("^(secondary|tertiary).*")) return 3;
-        if (s.matches("^(residential|unclassified|living_street|pedestrian|road)$")) return 2;
+        if (s.matches("^(residential|unclassified|living_street|pedestrian|road|minor|service).*")) return 2;
         return 1;
     }
 
@@ -250,24 +262,58 @@ public class MvtMap {
         return new int[]{x, y};
     }
 
+    private String resolveOfmTemplate() {
+        long now = System.currentTimeMillis();
+        if (ofmTemplate.length() > 0) return ofmTemplate;
+        if (now - ofmTplTry < 10 * 60 * 1000L) return "";
+        ofmTplTry = now;
+        HttpURLConnection c = null;
+        try {
+            c = (HttpURLConnection) new URL(OFM_TILEJSON).openConnection();
+            c.setConnectTimeout(6000);
+            c.setReadTimeout(8000);
+            c.setRequestProperty("User-Agent", "NavBridge/3.8 android-map");
+            InputStream in = c.getInputStream();
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int r;
+            while ((r = in.read(buf)) != -1) bos.write(buf, 0, r);
+            in.close();
+            JSONObject tj = new JSONObject(new String(bos.toByteArray(), StandardCharsets.UTF_8));
+            JSONArray ts = tj.optJSONArray("tiles");
+            if (ts != null && ts.length() > 0) ofmTemplate = ts.getString(0);
+        } catch (Throwable ignored) {
+        } finally {
+            if (c != null) c.disconnect();
+        }
+        return ofmTemplate;
+    }
+
     private byte[] httpGetBytes(String urlStr, int timeoutMs) throws Exception {
         HttpURLConnection c = (HttpURLConnection) new URL(urlStr).openConnection();
         c.setConnectTimeout(timeoutMs);
         c.setReadTimeout(timeoutMs);
         c.setRequestProperty("Accept-Encoding", "gzip");
-        c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) NavBridge/1.0");
+        c.setRequestProperty("User-Agent", "NavBridge/3.8 android-map");
         try {
             int code = c.getResponseCode();
             if (code != 200) throw new Exception("HTTP " + code);
             InputStream in = c.getInputStream();
-            String enc = c.getContentEncoding();
-            if (enc != null && enc.toLowerCase().contains("gzip")) in = new GZIPInputStream(in);
             ByteArrayOutputStream bos = new ByteArrayOutputStream();
             byte[] buf = new byte[16384];
             int r;
             while ((r = in.read(buf)) != -1) bos.write(buf, 0, r);
             in.close();
-            return bos.toByteArray();
+            byte[] raw = bos.toByteArray();
+            boolean gzHdr = c.getContentEncoding() != null && c.getContentEncoding().toLowerCase().contains("gzip");
+            if (gzHdr || (raw.length > 2 && (raw[0] & 0xff) == 0x1f && (raw[1] & 0xff) == 0x8b)) {
+                ByteArrayOutputStream un = new ByteArrayOutputStream();
+                GZIPInputStream gin = new GZIPInputStream(new java.io.ByteArrayInputStream(raw));
+                while ((r = gin.read(buf)) != -1) un.write(buf, 0, r);
+                gin.close();
+                return un.toByteArray();
+            }
+            return raw;
         } finally {
             c.disconnect();
         }
@@ -281,13 +327,23 @@ public class MvtMap {
             @Override
             public void run() {
                 try {
-                    byte[] bytes = httpGetBytes(TILE_HOST + key, 12000);
+                    byte[] bytes = null;
+                    String tpl = resolveOfmTemplate();
+                    if (tpl.length() > 0) {
+                        String u1 = tpl.replace("{z}", String.valueOf(z)).replace("{x}", String.valueOf(x)).replace("{y}", String.valueOf(y));
+                        try { bytes = httpGetBytes(u1, 9000); } catch (Throwable ignored) {}
+                    }
+                    if (bytes == null) bytes = httpGetBytes(TILE_HOST + key, 10000);
                     List<LayerData> layers = decodeMvt(bytes, z, x, y);
-                    LayerData streetsL = null, labelsL = null;
+                    LayerData streetsL = null, labelsL = null, transL = null, transNameL = null;
                     for (LayerData l : layers) {
                         if ("streets".equals(l.name)) streetsL = l;
                         if ("street_labels".equals(l.name)) labelsL = l;
+                        if ("transportation".equals(l.name)) transL = l;
+                        if ("transportation_name".equals(l.name)) transNameL = l;
                     }
+                    if (streetsL == null && transL != null) streetsL = transL;
+                    if (labelsL == null && transNameL != null) labelsL = transNameL;
                     List<double[]> labelPts = new ArrayList<>();
                     List<String> labelNames = new ArrayList<>();
                     if (labelsL != null) {
@@ -329,10 +385,33 @@ public class MvtMap {
                             }
                         }
                     }
+                    List<RoadSeg> areas = new ArrayList<>();
+                    for (LayerData l : layers) {
+                        if (l.polys == null || l.polys.isEmpty()) continue;
+                        int akind = polyLayerKind(l.name);
+                        if (akind == -1) continue;
+                        for (LineFeature lf : l.polys) {
+                            int k;
+                            if (akind == 0) k = landuseKindOf(lf.props, l.name);
+                            else if (akind == 1 && "tunnel".equals(lf.props.get("brunnel"))) continue;
+                            else if (akind == 3 && ("1".equals(lf.props.get("underground")) || "yes".equals(lf.props.get("underground")))) continue;
+                            else k = akind;
+                            if (k == 0) continue;
+                            for (double[][] part : lf.parts) {
+                                if (part.length < 3) continue;
+                                RoadSeg rs = new RoadSeg();
+                                rs.cls = k;
+                                rs.pts = part;
+                                areas.add(rs);
+                            }
+                        }
+                    }
                     mvtMem.put(key, roads);
+                    areaMem.put(key, areas);
                     if (mvtMem.size() > 45) {
                         String first = mvtMem.keySet().iterator().next();
                         mvtMem.remove(first);
+                        areaMem.remove(first);
                     }
                 } catch (Throwable ignored) {
                 } finally {
@@ -340,6 +419,178 @@ public class MvtMap {
                 }
             }
         });
+    }
+
+    private static int polyLayerKind(String lname) {
+        if (lname == null) return -1;
+        if (lname.equals("water") || lname.equals("water_polygon") || lname.equals("water_polygons")) return 1;
+        if (lname.equals("park")) return 2;
+        if (lname.equals("landuse") || lname.equals("landcover") || lname.equals("leisure")) return 0; // 看属性细分
+        if (lname.equals("building") || lname.equals("buildings")) return 3;
+        return -1;
+    }
+
+    private static int landuseKindOf(Map<String, String> props, String lname) {
+        String cls = firstProp(props, "class");
+        if (cls == null) cls = firstProp(props, "kind");
+        if (cls == null) cls = firstProp(props, "landuse");
+        if (cls == null) cls = firstProp(props, "leisure");
+        String s = cls != null ? cls.toLowerCase(java.util.Locale.US) : "";
+        if (lname.equals("landcover")) {
+            return s.matches("^(grass|wood|wetland|scrub)$") ? 2 : 0;
+        }
+        if (s.matches("^(residential|commercial|retail)$")) return 4; // 城市街区灰地块
+        if (s.matches("^(grass|park|garden|pitch|playground|meadow|forest|wood|recreation_ground|village_green|golf_course|nature_reserve)$")) return 2;
+        return parkKindOf(props);
+    }
+
+    private static int parkKindOf(Map<String, String> props) {
+        String k = firstProp(props, "kind");
+        if (k == null) k = firstProp(props, "class");
+        if (k == null) k = firstProp(props, "landuse");
+        if (k == null) k = firstProp(props, "leisure");
+        if (k == null) k = firstProp(props, "landcover");
+        if (k == null) return 2;
+        String s = k.toLowerCase(java.util.Locale.US);
+        // 明确排除非绿地的 landuse（住宅、商业、工业、道路、农田非公园等不涂成公园绿）
+        if (s.matches("^(residential|commercial|industrial|retail|railway|highway|road|cemetery|quarry|farmland|farm|orchard|vineyard)$")) return 0;
+        if (s.contains("park") || s.contains("forest") || s.contains("wood") || s.contains("grass")
+                || s.contains("garden") || s.contains("meadow") || s.contains("leisure") || s.contains("recreation")
+                || s.contains("pitch") || s.contains("golf") || s.contains("playground") || s.contains("green")
+                || s.contains("scrub") || s.contains("heath") || s.contains("reserve") || s.contains("natural")) return 2;
+        return 0;
+    }
+
+    private static String firstProp(Map<String, String> p, String k) {
+        String v = p.get(k);
+        return (v != null && v.length() > 0) ? v : null;
+    }
+
+    /** Sutherland–Hodgman 矩形多边形裁剪（保证自车在大公园/大湖内部时多边形仍能完整覆盖屏幕） */
+    private static List<double[]> clipRingBox(List<double[]> in, double B) {
+        List<double[]> cur = new ArrayList<>(in);
+        double[] bounds = {-B, B};
+        for (int axis = 0; axis < 2; axis++) {
+            for (int bi = 0; bi < 2; bi++) {
+                double lim = bounds[bi];
+                boolean keepGreater = (bi == 0);
+                List<double[]> out = new ArrayList<>();
+                int n = cur.size();
+                if (n == 0) return out;
+                for (int i = 0; i < n; i++) {
+                    double[] a = cur.get(i);
+                    double[] b = cur.get((i + 1) % n);
+                    boolean ain = keepGreater ? (a[axis] >= lim) : (a[axis] <= lim);
+                    boolean bin = keepGreater ? (b[axis] >= lim) : (b[axis] <= lim);
+                    if (ain) out.add(a);
+                    if (ain != bin) {
+                        double t = (lim - a[axis]) / (b[axis] - a[axis]);
+                        double na = a[0] + t * (b[0] - a[0]);
+                        double nb = a[1] + t * (b[1] - a[1]);
+                        out.add(new double[]{na, nb});
+                    }
+                }
+                cur = out;
+            }
+        }
+        return cur;
+    }
+
+    private static double ringArea(List<double[]> r) {
+        double s = 0;
+        for (int i = 0; i < r.size(); i++) {
+            double[] a = r.get(i), b = r.get((i + 1) % r.size());
+            s += a[0] * b[1] - b[0] * a[1];
+        }
+        return Math.abs(s) * 0.5;
+    }
+
+    /** 纯内存裁剪周边真实水系(kind=1)、绿地公园(kind=2)、建筑轮廓(kind=3) 多边形 JSON */
+    public JSONArray buildAreasJson(double lat, double lon, float mpp) {
+        JSONArray outArr = new JSONArray();
+        if (lat == 0 && lon == 0) return outArr;
+        requestAreaTiles(lat, lon);
+        double mLon = 111320 * Math.cos(Math.toRadians(lat));
+        final double B = Math.min(1600.0, Math.max(520.0, 240.0 * mpp));
+        class Item { int kind; List<int[]> pts; double dist; }
+        List<Item> blocks = new ArrayList<>(), waters = new ArrayList<>(), parks = new ArrayList<>(), blds = new ArrayList<>();
+
+        for (List<RoadSeg> list : areaMem.values()) {
+            for (RoadSeg rs : list) {
+                if (rs.pts == null || rs.pts.length < 3) continue;
+                List<double[]> rawM = new ArrayList<>();
+                double cx = 0, cy = 0;
+                for (double[] p : rs.pts) {
+                    double mx = (p[0] - lon) * mLon, my = (p[1] - lat) * 110574.0;
+                    rawM.add(new double[]{mx, my});
+                    cx += mx; cy += my;
+                }
+                cx /= rawM.size(); cy /= rawM.size();
+                // 快速包围剔除离得特别远的多边形
+                if (Math.abs(cx) > B + 900 || Math.abs(cy) > B + 900) continue;
+                List<double[]> clipped = clipRingBox(rawM, B);
+                if (clipped.size() < 3) continue;
+                double area = ringArea(clipped);
+                double minA = rs.cls == 3 ? 30.0 : (rs.cls == 4 ? 400.0 : 120.0);
+                if (area < minA) continue;
+                // 去重相邻近点并抽稀至 22 点以内
+                List<double[]> clean = new ArrayList<>();
+                for (double[] q : clipped) {
+                    if (clean.isEmpty() || Math.hypot(q[0] - clean.get(clean.size() - 1)[0], q[1] - clean.get(clean.size() - 1)[1]) >= 2.0) clean.add(q);
+                }
+                if (clean.size() >= 3 && Math.hypot(clean.get(0)[0] - clean.get(clean.size() - 1)[0], clean.get(0)[1] - clean.get(clean.size() - 1)[1]) < 2.0) {
+                    clean.remove(clean.size() - 1);
+                }
+                if (clean.size() < 3) continue;
+                int targetN = 22;
+                List<int[]> dec = new ArrayList<>();
+                if (clean.size() <= targetN) {
+                    for (double[] q : clean) dec.add(new int[]{(int) Math.round(q[0]), (int) Math.round(q[1])});
+                } else {
+                    for (int i = 0; i < targetN; i++) {
+                        int idx = (int) Math.round(i * (clean.size() - 1) / (double) (targetN - 1));
+                        double[] q = clean.get(idx);
+                        int px = (int) Math.round(q[0]), py = (int) Math.round(q[1]);
+                        if (dec.isEmpty()) dec.add(new int[]{px, py});
+                        else {
+                            int[] lp = dec.get(dec.size() - 1);
+                            if (lp[0] != px || lp[1] != py) dec.add(new int[]{px, py});
+                        }
+                    }
+                }
+                if (dec.size() < 3) continue;
+                Item it = new Item();
+                it.kind = rs.cls; it.pts = dec; it.dist = cx * cx + cy * cy;
+                if (it.kind == 1) waters.add(it);
+                else if (it.kind == 2) parks.add(it);
+                else if (it.kind == 4) blocks.add(it);
+                else blds.add(it);
+            }
+        }
+        java.util.Comparator<Item> cmp = new java.util.Comparator<Item>() {
+            @Override public int compare(Item a, Item b) { return Double.compare(a.dist, b.dist); }
+        };
+        java.util.Collections.sort(blocks, cmp);
+        java.util.Collections.sort(waters, cmp);
+        java.util.Collections.sort(parks, cmp);
+        java.util.Collections.sort(blds, cmp);
+        List<Item> chosen = new ArrayList<>();
+        for (int i = 0; i < blocks.size() && i < 8; i++) chosen.add(blocks.get(i));
+        for (int i = 0; i < waters.size() && i < 8; i++) chosen.add(waters.get(i));
+        for (int i = 0; i < parks.size() && i < 10; i++) chosen.add(parks.get(i));
+        for (int i = 0; i < blds.size() && i < 12; i++) chosen.add(blds.get(i));
+
+        for (Item it : chosen) {
+            try {
+                JSONArray pr = new JSONArray();
+                for (int[] q : it.pts) { pr.put(q[0]); pr.put(q[1]); }
+                JSONObject obj = new JSONObject();
+                obj.put("k", it.kind);
+                obj.put("p", pr);
+                outArr.put(obj);
+            } catch (Exception ignored) {}
+        }
+        return outArr;
     }
 
     /** 异步确保周边 3x3 瓦片在拉取中（非阻塞，立即返回） */
@@ -395,7 +646,8 @@ public class MvtMap {
         requestAreaTiles(lat, lon);
 
         double mLon = 111320 * Math.cos(Math.toRadians(lat));
-        final double BX = 430, BY = 400;
+        final double BX = Math.min(1600.0, Math.max(430.0, 195.0 * mpp));
+        final double BY = Math.min(1600.0, Math.max(400.0, 205.0 * mpp));
         List<RunItem> runs = new ArrayList<>();
         String bestName = "";
         double bestNameD = 1e9;

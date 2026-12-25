@@ -21,6 +21,9 @@ public class BleProtocol {
     public static final byte TYPE_MAP  = 0x14;
     public static final byte TYPE_MUSIC = 0x15;   // 手机 -> 副屏：歌曲信息/封面/歌词
     public static final byte TYPE_MUSIC_CMD = 0x15; // 副屏 -> 手机：播放控制 1=上一曲 2=播放/暂停 3=下一曲
+    public static final byte TYPE_AREAS = 0x17;   // 手机 -> 副屏：水系/绿地/建筑多边形
+    public static final byte TYPE_WEATHER = 0x18; // 手机 -> 副屏：完整天气/降水/AQI/预警
+    public static final byte TYPE_UI = 0x19;      // 手机 -> 副屏：页面控制（0关天气 1开天气 2切子页）
 
     public static int crc16(byte[] data, int off, int len) {
         int crc = 0xFFFF;
@@ -176,6 +179,79 @@ public class BleProtocol {
         byte[] bb = body.toByteArray();
         bos.write(bb, 0, bb.length);
         return bos.toByteArray();
+    }
+
+    /** AreaScene：[area_cnt u8] + 每条 [kind u8 (1水系 2绿地 3建筑), n u8, n 组 (i16 dx, i16 dy)] */
+    public static byte[] packAreas(JSONArray areasJson) {
+        ByteArrayOutputStream body = new ByteArrayOutputStream();
+        int count = 0;
+        for (int r = 0; r < areasJson.length() && count < 38; r++) {
+            try {
+                org.json.JSONObject obj = areasJson.getJSONObject(r);
+                JSONArray pArr = obj.optJSONArray("p");
+                if (pArr == null) continue;
+                int n = Math.min(22, pArr.length() / 2);
+                if (n < 3) continue;
+                int k = Math.max(1, Math.min(4, obj.optInt("k", 2)));
+                body.write(k & 0xff);
+                body.write(n & 0xff);
+                for (int j = 0; j < n; j++) {
+                    int x = pArr.getInt(j * 2);
+                    int y = pArr.getInt(j * 2 + 1);
+                    body.write(x & 0xff);
+                    body.write((x >> 8) & 0xff);
+                    body.write(y & 0xff);
+                    body.write((y >> 8) & 0xff);
+                }
+                count++;
+            } catch (Exception ignored) {}
+        }
+        byte[] out = new byte[1 + body.size()];
+        out[0] = (byte) count;
+        byte[] bb = body.toByteArray();
+        System.arraycopy(bb, 0, out, 1, bb.length);
+        return out;
+    }
+
+    private static void writeFixedStr(byte[] dst, int off, int cap, String s) {
+        if (s == null) return;
+        byte[] b = s.getBytes(StandardCharsets.UTF_8);
+        int n = Math.min(cap - 1, b.length);
+        System.arraycopy(b, 0, dst, off, n);
+    }
+
+    /** Weather payload：固定 322 字节（与固件 nav_panel_ble_weather 一一对应） */
+    public static byte[] packWeather(WeatherData d) {
+        byte[] p = new byte[322];
+        int flags = (d.valid ? 1 : 0) | ((d.icon == 0 || d.icon == 2) ? 2 : 0);
+        putU16(p, 0, (flags << 8) | 1);
+        putU16(p, 2, d.icon);
+        putU16(p, 4, d.tempC10 & 0xffff);
+        putU16(p, 6, d.feelsC10 & 0xffff);
+        putU16(p, 8, d.highC10 & 0xffff);
+        putU16(p, 10, d.lowC10 & 0xffff);
+        putU16(p, 12, Math.max(0, Math.min(100, d.humidity)));
+        putU16(p, 14, ((d.windDirDeg % 360) + 360) % 360);
+        putU16(p, 16, Math.max(0, Math.min(2000, d.windMs10)));
+        putU16(p, 18, Math.max(0, Math.min(17, d.windLevel)));
+        putU16(p, 20, Math.max(800, Math.min(1100, d.pressureHpa)));
+        putU16(p, 22, d.aqi & 0xffff);
+        putU16(p, 24, Math.max(0, Math.min(999, d.pm25)));
+        putU16(p, 26, Math.max(0, Math.min(999, d.pm10)));
+        putU16(p, 28, Math.max(0, Math.min(100, d.precipProb)));
+        putU16(p, 30, Math.max(0, Math.min(500, d.precipMm10)) & 0xffff);
+        for (int i = 0; i < 4; i++) putU16(p, 32 + i * 2, Math.max(0, Math.min(500, d.minMm10[i])));
+        for (int i = 0; i < 5; i++) {
+            int off = 40 + i * 4;
+            p[off] = (byte) Math.max(0, d.hHour[i]);
+            p[off + 1] = (byte) (d.hIcon[i] & 0xff);
+            putU16(p, off + 2, d.hTempC10[i] & 0xffff);
+        }
+        putU16(p, 60, Math.max(0, Math.min(4, d.alertLvl)));
+        writeFixedStr(p, 62, 16, d.cond);
+        writeFixedStr(p, 78, 64, d.alertTitle);
+        writeFixedStr(p, 142, 180, d.alertText);
+        return p;
     }
 
     private static byte[] truncUtf8(String s, int maxBytes) {

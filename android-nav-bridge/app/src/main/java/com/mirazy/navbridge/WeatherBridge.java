@@ -1,0 +1,416 @@
+package com.mirazy.navbridge;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.Proxy;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.Calendar;
+import java.util.Date;
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * 天气引擎：默认 Open-Meteo 免费免 Key（温/湿/风/气压/体感/高低温/未来5小时/15~60分钟降水/AQI），
+ * 可选填入和风 API Host + Key 后叠加官方逐小时、空气质量与官方气象预警。抓完主动经 BLE / WiFi 推副屏。
+ */
+public class WeatherBridge {
+    public static volatile WeatherData latest = new WeatherData();
+    public static volatile String lastError = "";
+
+    private static final ExecutorService exec = Executors.newSingleThreadExecutor();
+    private static volatile long lastFetchMs = 0L;
+    private static volatile long lastAttemptMs = 0L;
+    private static volatile long lastBlePushMs = 0L;
+    private static volatile long lastWifiPushMs = 0L;
+
+    private WeatherBridge() {}
+
+    /** 在 BridgeService 1Hz 循环里调用：自动 5 分钟拉一次，每 30 秒向副屏同步一次最新天气缓存 */
+    public static void tick(Context ctx, boolean transportBle) {
+        long now = System.currentTimeMillis();
+        if (now - lastAttemptMs > 5 * 60 * 1000L && now - lastFetchMs > 20 * 1000L) {
+            requestRefresh(ctx, false);
+        }
+        WeatherData d = latest;
+        if (!d.valid) return;
+        if (transportBle) {
+            if (now - lastBlePushMs > 30 * 1000L) {
+                lastBlePushMs = now;
+                BridgeService bs = BridgeService.activeInstance;
+                if (bs != null) bs.sendWeatherBleOnly(d);
+            }
+        } else if (now - lastWifiPushMs > 30 * 1000L) {
+            lastWifiPushMs = now;
+            BridgeService bs = BridgeService.activeInstance;
+            if (bs != null) bs.sendWeatherWifiOnly(d);
+        }
+    }
+
+    public static void requestRefresh(final Context ctx, boolean force) {
+        long now = System.currentTimeMillis();
+        long minGap = force ? 5000L : 20000L;
+        if (now - lastAttemptMs < minGap) return;
+        lastAttemptMs = now;
+        final Context app = ctx.getApplicationContext();
+        exec.submit(new Runnable() {
+            @Override public void run() {
+                try {
+                    WeatherData d = fetchAll(app);
+                    lastFetchMs = System.currentTimeMillis();
+                    latest = d;
+                    BridgeService bs = BridgeService.activeInstance;
+                    if (bs != null) bs.pushWeatherNow(d);
+                    else pushWifiStandalone(app, d);
+                    String tc = String.format(Locale.US, "%.1f", d.tempC10 / 10.0);
+                    NavStore.weatherSummary = d.cond + " " + tc + "°C · " + WeatherData.windDirText(d.windDirDeg)
+                            + d.windLevel + "级 · 湿度" + d.humidity + "% · AQI " + (d.aqi < 0 ? "--" : String.valueOf(d.aqi))
+                            + " · 未来5小时已就绪 [" + d.source + "]";
+                    lastError = "";
+                } catch (Throwable t) {
+                    lastError = t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName();
+                    NavStore.weatherSummary = "天气拉取失败：" + lastError + "（稍后自动重试）";
+                }
+            }
+        });
+    }
+
+    private static WeatherData fetchAll(Context ctx) throws Exception {
+        SharedPreferences sp = ctx.getSharedPreferences("navbridge", Context.MODE_PRIVATE);
+        double lat = NavStore.hasGps ? NavStore.lat : 0;
+        double lon = NavStore.hasGps ? NavStore.lon : 0;
+        if (lat == 0 && lon == 0) {
+            lat = Double.parseDouble(sp.getString("w_lat", "0"));
+            lon = Double.parseDouble(sp.getString("w_lon", "0"));
+        } else {
+            sp.edit().putString("w_lat", String.valueOf(lat)).putString("w_lon", String.valueOf(lon)).apply();
+        }
+        String amapKey = sp.getString("amap_key", "").trim();
+        if (lat == 0 && amapKey.length() > 0) {
+            try {
+                JSONObject ipj = new JSONObject(new String(httpGet("https://restapi.amap.com/v3/ip?key=" + amapKey, null), StandardCharsets.UTF_8));
+                String rect = ipj.optString("rectangle", "");
+                String[] c = rect.split(";")[0].split(",");
+                if (c.length == 2) {
+                    lon = Double.parseDouble(c[0]);
+                    lat = Double.parseDouble(c[1]);
+                }
+            } catch (Throwable ignored) {}
+        }
+        if (lat == 0 && lon == 0) throw new Exception("尚未获取到手机位置（请先开定位或等 GPS 几秒）");
+
+        String qs = String.format(Locale.US,
+                "?latitude=%.4f&longitude=%.4f" +
+                "&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,wind_speed_10m,wind_direction_10m,surface_pressure" +
+                "&hourly=temperature_2m,precipitation_probability,weather_code" +
+                "&minutely_15=precipitation" +
+                "&daily=temperature_2m_max,temperature_2m_min" +
+                "&forecast_days=2&timezone=auto", lat, lon);
+        JSONObject om = new JSONObject(new String(httpGet("https://api.open-meteo.com/v1/forecast" + qs, null), StandardCharsets.UTF_8));
+        WeatherData d = new WeatherData();
+        d.valid = true;
+        d.updateMs = System.currentTimeMillis();
+        d.elev = om.optDouble("elevation", Double.NaN);
+        JSONObject cur = om.getJSONObject("current");
+        double t = cur.getDouble("temperature_2m");
+        d.tempC10 = (int) Math.round(t * 10);
+        d.feelsC10 = (int) Math.round(cur.optDouble("apparent_temperature", t) * 10);
+        d.humidity = clamp(cur.optInt("relative_humidity_2m", 0), 0, 100);
+        d.windMs10 = (int) Math.round(cur.optDouble("wind_speed_10m", 0) * 10 / 3.6); // km/h -> m/s*10
+        d.windDirDeg = cur.optInt("wind_direction_10m", 0);
+        d.windLevel = beaufort(d.windMs10 / 10.0);
+        d.pressureHpa = (int) Math.round(cur.optDouble("surface_pressure", 1013));
+        d.precipMm10 = (int) Math.round(cur.optDouble("precipitation", 0) * 10);
+        int wcode = cur.optInt("weather_code", 0);
+        boolean isDay = cur.optInt("is_day", 1) == 1;
+        d.icon = wmoIcon(wcode, isDay);
+        d.cond = wmoText(wcode);
+
+        JSONArray dailyMax = om.optJSONObject("daily") != null ? om.optJSONObject("daily").optJSONArray("temperature_2m_max") : null;
+        JSONArray dailyMin = om.optJSONObject("daily") != null ? om.optJSONObject("daily").optJSONArray("temperature_2m_min") : null;
+        d.highC10 = dailyMax != null && dailyMax.length() > 0 ? (int) Math.round(dailyMax.optDouble(0, t) * 10) : d.tempC10;
+        d.lowC10 = dailyMin != null && dailyMin.length() > 0 ? (int) Math.round(dailyMin.optDouble(0, t) * 10) : d.tempC10;
+
+        JSONObject hourly = om.optJSONObject("hourly");
+        if (hourly != null) {
+            JSONArray times = hourly.optJSONArray("time");
+            JSONArray ht = hourly.optJSONArray("temperature_2m");
+            JSONArray hp = hourly.optJSONArray("precipitation_probability");
+            JSONArray hc = hourly.optJSONArray("weather_code");
+            if (times != null && ht != null) {
+                int curHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
+                int start = 0;
+                for (int i = 0; i < times.length(); i++) {
+                    String ts = times.optString(i, "");
+                    if (ts.length() >= 13 && Integer.parseInt(ts.substring(11, 13)) >= curHour) { start = i; break; }
+                }
+                for (int k = 0; k < 5 && start + k < times.length() && start + k < ht.length(); k++) {
+                    String ts = times.optString(start + k, "");
+                    int hh = ts.length() >= 13 ? Integer.parseInt(ts.substring(11, 13)) : ((curHour + k) % 24);
+                    d.hHour[k] = hh;
+                    d.hTempC10[k] = (int) Math.round(ht.optDouble(start + k, t) * 10);
+                    d.hProb[k] = hp != null ? clamp(hp.optInt(start + k, 0), 0, 100) : 0;
+                    int hcode = hc != null ? hc.optInt(start + k, wcode) : wcode;
+                    d.hIcon[k] = wmoIcon(hcode, hh >= 7 && hh < 19);
+                    d.precipProb = Math.max(d.precipProb, d.hProb[k]);
+                }
+            }
+        }
+
+        JSONArray mp = om.optJSONObject("minutely_15") != null ? om.optJSONObject("minutely_15").optJSONArray("precipitation") : null;
+        if (mp != null) {
+            double nextHourMm = 0;
+            for (int i = 0; i < 4; i++) {
+                double mm = i < mp.length() ? mp.optDouble(i, 0) : 0;
+                d.minMm10[i] = clamp((int) Math.round(mm * 10), 0, 500);
+                nextHourMm += mm;
+            }
+            if (nextHourMm > 0.05 && d.precipProb < 45) d.precipProb = 60;
+        }
+
+        // AQI（Open-Meteo 免费空气质量接口，独立异常隔离）
+        try {
+            JSONObject aq = new JSONObject(new String(httpGet(String.format(Locale.US,
+                    "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=%.4f&longitude=%.4f&current=us_aqi,pm2_5,pm10&timezone=auto", lat, lon), null), StandardCharsets.UTF_8));
+            JSONObject ac = aq.optJSONObject("current");
+            if (ac != null) {
+                d.aqi = (int) Math.round(ac.optDouble("us_aqi", -1));
+                d.pm25 = clamp((int) Math.round(ac.optDouble("pm2_5", 0)), 0, 999);
+                d.pm10 = clamp((int) Math.round(ac.optDouble("pm10", 0)), 0, 999);
+            }
+        } catch (Throwable ignored) {}
+
+        d.alertTitle = "本地气象提示（非官方预警）";
+        d.alertText = localAdvice(d);
+        d.source = "Open-Meteo";
+
+        // 可选：和风天气叠加（官方实况/24h/AQI/官方预警）
+        String qwKey = sp.getString("qw_key", "").trim();
+        if (qwKey.length() > 0) {
+            String host = sp.getString("qw_host", "").trim();
+            if (host.length() == 0) host = "devapi.qweather.com";
+            host = host.replace("https://", "").replace("http://", "");
+            while (host.endsWith("/")) host = host.substring(0, host.length() - 1);
+            try {
+                mergeQWeather(d, host, qwKey, lat, lon);
+            } catch (Throwable qe) {
+                d.source = "Open-Meteo(和风未连通)";
+            }
+        }
+
+        if (!Double.isNaN(d.elev) && d.elev > -500 && !NavStore.hasAlt) {
+            NavStore.alt = (float) d.elev;
+        }
+        return d;
+    }
+
+    private static void mergeQWeather(WeatherData d, String host, String key, double lat, double lon) throws Exception {
+        String loc = String.format(Locale.US, "%.2f,%.2f", lon, lat); // 和风坐标：经度在前，两位小数
+        JSONObject nowR = qwGet(host, "/v7/weather/now?location=" + loc, key);
+        JSONObject n = nowR != null ? nowR.optJSONObject("now") : null;
+        if (n != null) {
+            double t = n.optDouble("temp", d.tempC10 / 10.0);
+            d.tempC10 = (int) Math.round(t * 10);
+            d.feelsC10 = (int) Math.round(n.optDouble("feelsLike", t) * 10);
+            d.humidity = clamp(n.optInt("humidity", d.humidity), 0, 100);
+            double wsp = n.optDouble("windSpeed", 0); // km/h
+            d.windMs10 = (int) Math.round(wsp * 10 / 3.6);
+            String sc = n.optString("windScale", "");
+            try { d.windLevel = Integer.parseInt(sc.replace("级", "").trim()); } catch (Throwable ignored) { d.windLevel = beaufort(d.windMs10 / 10.0); }
+            d.windDirDeg = qwDirDeg(n.optString("windDir", ""));
+            d.pressureHpa = (int) n.optDouble("pressure", d.pressureHpa);
+            String txt = n.optString("text", d.cond);
+            if (txt.length() > 0) {
+                d.cond = txt;
+                d.icon = qwTextIcon(txt, d.icon == 1);
+            }
+            d.source = "和风天气";
+        }
+        try {
+            JSONObject h24 = qwGet(host, "/v7/weather/24h?location=" + loc, key);
+            JSONArray hs = h24 != null ? h24.optJSONArray("hourly") : null;
+            if (hs != null && hs.length() > 0) {
+                for (int k = 0; k < 5 && k < hs.length(); k++) {
+                    JSONObject h = hs.getJSONObject(k);
+                    String fx = h.optString("fxTime", "");
+                    int hh = fx.length() >= 13 ? Integer.parseInt(fx.substring(11, 13)) : d.hHour[k];
+                    d.hHour[k] = hh;
+                    d.hTempC10[k] = (int) Math.round(h.optDouble("temp", d.tempC10 / 10.0) * 10);
+                    double pr = h.optDouble("pop", -1); // QWeather 24h pop 概率字段（部分接口提供）
+                    d.hProb[k] = pr >= 0 ? clamp((int) Math.round(pr), 0, 100) : (h.optDouble("precip", 0) > 0 ? 80 : d.hProb[k]);
+                    d.hIcon[k] = qwTextIcon(h.optString("text", ""), hh < 7 || hh >= 19);
+                }
+            }
+        } catch (Throwable ignored) {}
+        try {
+            JSONObject air = qwGet(host, "/v7/air/now?location=" + loc, key);
+            JSONObject an = air != null ? air.optJSONObject("now") : null;
+            if (an != null) {
+                d.aqi = clamp(an.optInt("aqi", d.aqi), 0, 500);
+                d.pm25 = (int) Math.round(an.optDouble("pm2p5", d.pm25));
+                d.pm10 = (int) Math.round(an.optDouble("pm10", d.pm10));
+            }
+        } catch (Throwable ignored) {}
+        try {
+            JSONObject wr = qwGet(host, "/v7/warning/now?location=" + loc, key);
+            JSONArray warns = wr != null ? wr.optJSONArray("warning") : null;
+            if (warns != null && warns.length() > 0) {
+                JSONObject w0 = warns.getJSONObject(0);
+                String title = w0.optString("title", "气象预警");
+                String lvl = w0.optString("level", "");
+                String scol = w0.optString("severityColor", "");
+                int al = 1;
+                if (lvl.contains("红") || "red".equalsIgnoreCase(scol)) al = 4;
+                else if (lvl.contains("橙") || "orange".equalsIgnoreCase(scol)) al = 3;
+                else if (lvl.contains("黄") || "yellow".equalsIgnoreCase(scol)) al = 2;
+                d.alertLvl = al;
+                d.alertTitle = title.length() > 20 ? title.substring(0, 20) : title;
+                String wtext = w0.optString("text", "");
+                if (wtext.length() > 55) wtext = wtext.substring(0, 55) + "…";
+                d.alertText = wtext + "（和风官方预警）";
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private static JSONObject qwGet(String host, String path, String key) throws Exception {
+        String base = "https://" + host + path;
+        try {
+            byte[] raw = httpGet(base, key);
+            JSONObject j = new JSONObject(new String(raw, StandardCharsets.UTF_8));
+            if ("200".equals(j.optString("code"))) return j;
+        } catch (Throwable ignored) {}
+        String sep = path.contains("?") ? "&" : "?";
+        byte[] raw2 = httpGet(base + sep + "key=" + key, null);
+        JSONObject j2 = new JSONObject(new String(raw2, StandardCharsets.UTF_8));
+        return "200".equals(j2.optString("code")) ? j2 : null;
+    }
+
+    private static byte[] httpGet(String u, String qwKey) throws Exception {
+        HttpURLConnection c = null;
+        try {
+            c = (HttpURLConnection) new URL(u).openConnection(Proxy.NO_PROXY);
+            c.setConnectTimeout(5000);
+            c.setReadTimeout(6000);
+            if (qwKey != null) c.setRequestProperty("X-QW-Api-Key", qwKey);
+            InputStream in = c.getInputStream();
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int r;
+            while ((r = in.read(buf)) != -1) bos.write(buf, 0, r);
+            in.close();
+            return bos.toByteArray();
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
+    static void pushWifiStandalone(Context ctx, WeatherData d) {
+        HttpURLConnection c = null;
+        try {
+            SharedPreferences sp = ctx.getSharedPreferences("navbridge", Context.MODE_PRIVATE);
+            String raw = sp.getString("board_ip", "192.168.88.181").replace("http://", "").replace("https://", "").trim();
+            if (raw.contains(":")) raw = raw.split(":")[0];
+            URL url = new URL("http://" + raw + ":8080/");
+            c = (HttpURLConnection) url.openConnection(Proxy.NO_PROXY);
+            c.setRequestMethod("POST");
+            c.setRequestProperty("Content-Type", "application/json");
+            c.setDoOutput(true);
+            c.setConnectTimeout(4000);
+            c.setReadTimeout(4000);
+            byte[] body = ("{\"w\":" + d.toWifiJson().toString() + "}").getBytes(StandardCharsets.UTF_8);
+            OutputStream os = c.getOutputStream();
+            os.write(body);
+            os.close();
+            c.getResponseCode();
+        } catch (Throwable ignored) {
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
+    private static String localAdvice(WeatherData d) {
+        StringBuilder sb = new StringBuilder();
+        if (d.icon == 6) sb.append("有雷暴天气，请避免户外高处与空旷地带，及时进入室内避险。");
+        else if (d.precipProb >= 50 || d.precipMm10 > 0) sb.append(String.format(Locale.US, "未来一小时降水概率 %d%%，出行请携带雨具、注意路面湿滑。", d.precipProb));
+        else sb.append("未来一小时无明显降水，路面干燥。");
+        if (d.windLevel >= 6) sb.append(" 当前风力较大（").append(d.windLevel).append("级），注意防风，骑行请减速。");
+        if (d.tempC10 >= 350) sb.append(" 气温偏高（≥35°C），注意补水防晒防中暑。");
+        else if (d.tempC10 <= 0) sb.append(" 气温低于冰点，注意防寒保暖与道路结冰。");
+        if (d.aqi > 100) sb.append(" 空气质量").append(WeatherData.aqiLevelText(d.aqi)).append("，敏感人群建议减少长时间户外剧烈运动。");
+        else if (d.aqi >= 0) sb.append(" 当前空气质量").append(WeatherData.aqiLevelText(d.aqi)).append("，适宜户外活动。");
+        sb.append(" 提示：在 APP 填入和风 Host+Key 后，此处自动显示官方气象预警。");
+        return sb.toString();
+    }
+
+    private static int clamp(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
+    private static int beaufort(double ms) {
+        double[] th = {0.3, 1.6, 3.4, 5.5, 8.0, 10.8, 13.9, 17.2, 20.8, 24.5, 28.5, 32.7};
+        for (int i = 0; i < th.length; i++) if (ms < th[i]) return i;
+        return 12;
+    }
+
+    private static int qwDirDeg(String s) {
+        if (s == null) return 0;
+        String[] names = {"北", "东北", "东", "东南", "南", "西南", "西", "西北"};
+        int[] degs = {0, 45, 90, 135, 180, 225, 270, 315};
+        for (int i = 0; i < names.length; i++) if (s.contains(names[i]) && s.length() <= 3) return degs[i];
+        for (int i = 1; i < names.length; i++) if (s.contains(names[i])) return degs[i];
+        return 0;
+    }
+
+    private static int wmoIcon(int c, boolean day) {
+        if (c == 0) return day ? 0 : 1;
+        if (c == 1 || c == 2) return day ? 2 : (c == 1 ? 1 : 3);
+        if (c == 3) return 3;
+        if (c == 45 || c == 48) return 4;
+        if (c >= 71 && c <= 77 || c == 85 || c == 86) return 7;
+        if (c >= 95) return 6;
+        return 5;
+    }
+
+    private static String wmoText(int c) {
+        switch (c) {
+            case 0: return "晴";
+            case 1: return "少云";
+            case 2: return "多云";
+            case 3: return "阴";
+            case 45: return "雾";
+            case 48: return "雾凇";
+            case 51: case 53: case 55: return "毛毛雨";
+            case 56: case 57: return "冻雨";
+            case 61: case 80: return "小雨";
+            case 63: return "中雨";
+            case 65: case 81: case 82: return "大雨";
+            case 66: case 67: return "冻雨";
+            case 71: case 85: return "小雪";
+            case 73: return "中雪";
+            case 75: case 86: return "大雪";
+            case 77: return "雪粒";
+            case 95: return "雷暴";
+            case 96: case 99: return "雷雨冰雹";
+            default: return c >= 50 && c < 70 ? "降雨" : "多云";
+        }
+    }
+
+    private static int qwTextIcon(String t, boolean night) {
+        if (t == null || t.length() == 0) return night ? 1 : 0;
+        if (t.contains("雷")) return 6;
+        if (t.contains("雪") || t.contains("冰雹")) return 7;
+        if (t.contains("雾") || t.contains("霾")) return 4;
+        if (t.contains("雨") || t.contains("阵雨")) return 5;
+        if (t.contains("阴")) return 3;
+        if (t.contains("多云")) return night ? 3 : 2;
+        return night ? 1 : 0;
+    }
+}

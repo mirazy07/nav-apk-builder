@@ -473,6 +473,32 @@ public class BleClient {
         });
     }
 
+    /** 通用按类型发送（replaceSame=true 时清掉队列里尚未发出的同类型旧帧，保证天气/多边形不排队积压） */
+    public void sendTyped(final byte type, final byte[] payload, final boolean replaceSame) {
+        if (!isReady() || payload == null) return;
+        ioExec.execute(new Runnable() {
+            @Override public void run() {
+                synchronized (BleClient.this) {
+                    if (!servicesReady) return;
+                    if (replaceSame) {
+                        java.util.Iterator<byte[]> it = writeQueue.iterator();
+                        while (it.hasNext()) {
+                            byte[] f = it.next();
+                            if (f != null && f.length >= 3 && (byte) f[2] == type) it.remove();
+                        }
+                    }
+                    trimIfNeededLocked();
+                    enqueueFramesLocked(type, payload);
+                    pumpWrites();
+                }
+            }
+        });
+    }
+
+    public void sendWeather(byte[] payload) { sendTyped(BleProtocol.TYPE_WEATHER, payload, true); }
+    public void sendAreas(byte[] payload) { sendTyped(BleProtocol.TYPE_AREAS, payload, true); }
+    public void sendUiCmd(int cmd) { sendTyped(BleProtocol.TYPE_UI, new byte[]{(byte) cmd}, false); }
+
     private void trimIfNeededLocked() {
         // 旧积压帧直接丢弃（显示投影新包天然替代旧包）
         while (writeQueue.size() > 48) writeQueue.pollFirst();
