@@ -55,6 +55,12 @@ public class NavStore {
     public static volatile boolean musicPlaying = false;
     public static volatile android.graphics.Bitmap musicCover = null;
     public static volatile long musicTs = 0L;
+    public static volatile String musicPkg = "";
+    // 通知栏兜底：部分音乐 App 不在 MediaSession 元数据给封面/歌词，但通知栏会带
+    public static volatile android.graphics.Bitmap notifCover = null;
+    public static volatile long notifCoverTs = 0L;
+    public static volatile String notifLyric = "";
+    public static volatile long notifLyricTs = 0L;
 
     // 测试模式截止时间（由电脑测试或内部调用使用）
     public static volatile boolean mirrorAmapEnabled = false;

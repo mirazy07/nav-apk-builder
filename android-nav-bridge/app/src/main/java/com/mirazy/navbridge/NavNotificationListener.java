@@ -10,6 +10,7 @@ public class NavNotificationListener extends NotificationListenerService {
     @Override
     public void onNotificationPosted(StatusBarNotification sbn) {
         try {
+            captureMediaExtras(sbn);
             String pkg = sbn.getPackageName();
             boolean knownMap = pkg.contains("autonavi") || pkg.contains("BaiduMap") || pkg.contains("baidu") || pkg.contains("tencent.map");
             Notification n = sbn.getNotification();
@@ -60,6 +61,63 @@ public class NavNotificationListener extends NotificationListenerService {
             }
         } catch (Throwable ignored) {
         }
+    }
+
+    /** 媒体通知兜底：抓通知栏封面大图与逐句歌词行（仅同一包名正在播放时生效） */
+    private void captureMediaExtras(StatusBarNotification sbn) {
+        try {
+            String pkg = sbn.getPackageName();
+            String active = NavStore.musicPkg;
+            if (active == null || active.length() == 0 || !active.equals(pkg)) return;
+            Notification n = sbn.getNotification();
+            Bundle ex = n.extras;
+            long now = System.currentTimeMillis();
+            android.graphics.Bitmap bmp = null;
+            Object pic = ex.get(Notification.EXTRA_PICTURE);
+            if (pic instanceof android.graphics.Bitmap) bmp = (android.graphics.Bitmap) pic;
+            if (bmp == null && n.getLargeIcon() != null) {
+                try { bmp = n.getLargeIcon().getBitmap(); } catch (Throwable ignored) {}
+            }
+            if (bmp != null) {
+                NavStore.notifCover = bmp;
+                NavStore.notifCoverTs = now;
+            }
+            java.util.List<String> cands = new java.util.ArrayList<String>();
+            addLine(ex, Notification.EXTRA_INFO_TEXT, cands);
+            addLine(ex, Notification.EXTRA_BIG_TEXT, cands);
+            addLine(ex, Notification.EXTRA_TEXT, cands);
+            CharSequence[] lines = ex.getCharSequenceArray(Notification.EXTRA_TEXT_LINES);
+            if (lines != null) {
+                for (CharSequence cs : lines) if (cs != null) addLineText(cs.toString(), cands);
+            }
+            for (String s : cands) {
+                String title = NavStore.musicTitle;
+                String artist = NavStore.musicArtist;
+                if (title.length() > 0 && s.contains(title)) continue;
+                if (artist.length() > 0 && s.contains(artist)) continue;
+                if (s.matches("[\\s\\p{Punct}]+")) continue;
+                if (!s.matches(".*[\\p{L}\\p{N}].*")) continue;
+                NavStore.notifLyric = s;
+                NavStore.notifLyricTs = now;
+                break;
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void addLine(Bundle ex, String key, java.util.List<String> out) {
+        CharSequence cs = ex.getCharSequence(key);
+        if (cs == null) {
+            Object o = ex.get(key);
+            if (o instanceof String) cs = (String) o;
+        }
+        if (cs != null) addLineText(cs.toString(), out);
+    }
+
+    private static void addLineText(String s, java.util.List<String> out) {
+        if (s == null) return;
+        String t = s.trim();
+        if (t.length() >= 2 && t.length() <= 120) out.add(t);
     }
 
     private static void collectViewText(android.view.View v, StringBuilder sb) {

@@ -21,6 +21,7 @@ public class MediaBridge {
     public static final int CMD_PREV = 1;
     public static final int CMD_TOGGLE = 2;
     public static final int CMD_NEXT = 3;
+    public static final int CMD_OPEN_APP = 4;
     public static volatile String lastDiag = "尚未读取";
     public static volatile String lastCmdDiag = "";
 
@@ -52,8 +53,10 @@ public class MediaBridge {
                 NavStore.musicLyric = "";
                 NavStore.musicCover = null;
                 NavStore.musicPlaying = false;
+                NavStore.musicPkg = "";
                 return;
             }
+            NavStore.musicPkg = best.getPackageName() == null ? "" : best.getPackageName();
             MediaMetadata md = best.getMetadata();
             PlaybackState st = best.getPlaybackState();
             String title = md != null ? text(md, MediaMetadata.METADATA_KEY_TITLE) : "";
@@ -71,14 +74,20 @@ public class MediaBridge {
                 cover = md.getBitmap(MediaMetadata.METADATA_KEY_ART);
                 if (cover == null) cover = md.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART);
             }
+            long now = System.currentTimeMillis();
+            // MediaSession 元数据缺封面/歌词时，用通知栏兜底（NavNotificationListener 抓取）
+            if (cover == null && now - NavStore.notifCoverTs < 180000L) cover = NavStore.notifCover;
+            if (lyric.length() == 0 && now - NavStore.notifLyricTs < 15000L) lyric = NavStore.notifLyric;
             boolean playing = st != null && st.getState() == PlaybackState.STATE_PLAYING;
             NavStore.musicTitle = title;
             NavStore.musicArtist = artist;
             NavStore.musicLyric = lyric;
             NavStore.musicCover = cover;
             NavStore.musicPlaying = playing;
-            NavStore.musicTs = System.currentTimeMillis();
-            lastDiag = title.length() > 0 ? "ok" : "媒体会话无歌名（播放器未加载歌曲或隐藏元数据）";
+            NavStore.musicTs = now;
+            lastDiag = title.length() > 0
+                    ? "ok · " + (cover != null ? "有封面" : "无封面") + (lyric.length() > 0 ? " · 有歌词" : " · 无歌词")
+                    : "媒体会话无歌名（播放器未加载歌曲或隐藏元数据）";
         } catch (Throwable t) {
             String cn = t.getClass().getSimpleName();
             if (t instanceof SecurityException || cn.contains("Security")) {
@@ -110,8 +119,40 @@ public class MediaBridge {
                 PlaybackState st = best.getPlaybackState();
                 if (st != null && st.getState() == PlaybackState.STATE_PLAYING) tc.pause();
                 else tc.play();
+            } else if (cmd == CMD_OPEN_APP) {
+                openPlayer(ctx, best);
             }
         } catch (Throwable ignored) {
+        }
+    }
+
+    /** 副屏点击封面/歌名：反向拉起当前正在播放的音乐 App 界面 */
+    private static void openPlayer(Context ctx, MediaController c) {
+        Throwable piErr = null;
+        try {
+            android.app.PendingIntent pi = c.getSessionActivity();
+            if (pi != null) {
+                pi.send();
+                lastCmdDiag = "已拉起手机音乐播放器";
+                return;
+            }
+        } catch (Throwable t) {
+            piErr = t;
+        }
+        try {
+            String pkg = c.getPackageName();
+            android.content.Intent intent = ctx.getPackageManager().getLaunchIntentForPackage(pkg);
+            if (intent != null) {
+                intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+                        | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                ctx.startActivity(intent);
+                lastCmdDiag = "已拉起手机音乐播放器: " + pkg;
+                return;
+            }
+            lastCmdDiag = "拉起失败: 无启动入口 (" + pkg + ")";
+        } catch (Throwable t) {
+            lastCmdDiag = "拉起被系统拦截: " + t.getClass().getSimpleName()
+                    + (piErr != null ? " / " + piErr.getClass().getSimpleName() : "");
         }
     }
 

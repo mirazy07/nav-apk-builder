@@ -1035,6 +1035,8 @@ public class MainActivity extends Activity {
         if (NavStore.musicTitle.length() > 0) {
             sb.append("【手机音乐】").append(NavStore.musicTitle).append(" - ").append(NavStore.musicArtist)
               .append(NavStore.musicPlaying ? "（播放中，已推副屏）" : "（已暂停）").append('\n');
+            sb.append("【封面/歌词】").append(MediaBridge.lastDiag)
+              .append(NavStore.musicLyric.length() > 0 ? " · 歌词：" + NavStore.musicLyric : "").append('\n');
         } else {
             sb.append("【手机音乐】未读到歌曲：").append(MediaBridge.lastDiag).append('\n');
         }
