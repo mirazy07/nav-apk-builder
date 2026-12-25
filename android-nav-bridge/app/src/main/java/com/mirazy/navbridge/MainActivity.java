@@ -25,6 +25,8 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.SeekBar;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -55,7 +57,21 @@ public class MainActivity extends Activity {
     private TextView statusText, selectedPoiText;
     private Button btnBle, btnWifi, btnBike, btnCar, btnWalk, btnMotor, btnMirror;
 
-    private String mode = "bike";
+    private String mode = "car";
+    private LinearLayout root0, root1, root2, cDev;
+    private ScrollView sv0, sv1, sv2;
+    private View[] tabPills = new View[3];
+    private TextView[] tabLabels = new TextView[3];
+    private SettingWidgets.TabIconView[] tabIcons = new SettingWidgets.TabIconView[3];
+    private int currentTab = 0;
+    private View[] themeCards = new View[8];
+    private TextView briValueLbl;
+    private SeekBar briSeek;
+    private final Runnable cfgPushDebounced = new Runnable() {
+        @Override public void run() {
+            sendServiceAction(BridgeService.ACTION_PUSH_CFG, null, false);
+        }
+    };
     private AmapNav.Poi selectedPoi = null;
     private AmapShare.Route shareRoute = null;
     private volatile boolean busy = false;
@@ -72,17 +88,69 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         sp = getSharedPreferences("navbridge", MODE_PRIVATE);
-        mode = sp.getString("mode", "bike");
+        mode = sp.getString("mode", "car");
+        // v3.8 起面向驾车用户：旧版本默认保存的 bike/motor 一次性迁移为 car（用户手动再选其他模式仍尊重）
+        if (!sp.getBoolean("mode_car_v38", false)) {
+            mode = "car";
+            sp.edit().putString("mode", "car").putBoolean("mode_car_v38", true).apply();
+        }
         NavStore.mirrorAmapEnabled = sp.getBoolean("mirror_amap", false);
 
-        ScrollView sv = new ScrollView(this);
-        sv.setBackgroundColor(UiKit.BG);
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        int pad = dp(16);
-        root.setPadding(pad, pad, pad, dp(28));
-        sv.addView(root);
-        setContentView(sv);
+        // StopWatch 风格固定底部三 Tab 壳：上方 3 个独立 ScrollView 保留各自滚动位置，下方固定三 Tab 栏
+        LinearLayout shell = new LinearLayout(this);
+        shell.setOrientation(LinearLayout.VERTICAL);
+        shell.setBackgroundColor(UiKit.BG);
+        FrameLayout pageBox = new FrameLayout(this);
+        shell.addView(pageBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+
+        makeTabPage(pageBox, 0);
+        makeTabPage(pageBox, 1);
+        makeTabPage(pageBox, 2);
+        sv1.setVisibility(View.GONE);
+        sv2.setVisibility(View.GONE);
+
+        View hair = new View(this);
+        hair.setBackgroundColor(0xFF1A2536);
+        shell.addView(hair, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+
+        LinearLayout tabBar = new LinearLayout(this);
+        tabBar.setOrientation(LinearLayout.HORIZONTAL);
+        tabBar.setGravity(Gravity.CENTER_VERTICAL);
+        tabBar.setBackgroundColor(0xFF0A0F18);
+        tabBar.setPadding(dp(10), dp(7), dp(10), dp(9));
+        String[] tabNames = {"导航", "副屏设置", "导航设置"};
+        for (int ti = 0; ti < 3; ti++) {
+            final int idx = ti;
+            LinearLayout pill = new LinearLayout(this);
+            pill.setOrientation(LinearLayout.HORIZONTAL);
+            pill.setGravity(Gravity.CENTER);
+            pill.setPadding(dp(4), dp(11), dp(4), dp(11));
+            pill.setClickable(true);
+            SettingWidgets.TabIconView icon = new SettingWidgets.TabIconView(this, ti);
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(19), dp(19));
+            ilp.rightMargin = dp(5);
+            icon.setLayoutParams(ilp);
+            pill.addView(icon);
+            TextView lbl = new TextView(this);
+            lbl.setText(tabNames[ti]);
+            lbl.setTextSize(13);
+            lbl.setTypeface(UiKit.font(true));
+            pill.addView(lbl);
+            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+            plp.leftMargin = dp(3);
+            plp.rightMargin = dp(3);
+            tabBar.addView(pill, plp);
+            tabPills[ti] = pill;
+            tabLabels[ti] = lbl;
+            tabIcons[ti] = icon;
+            pill.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) { selectTab(idx); }
+            });
+        }
+        shell.addView(tabBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        setContentView(shell);
+
+        LinearLayout root = root0;
 
         // 顶部曜石黑微光头图（呼应副屏 on_glow_bg_draw）
         LinearLayout header = new LinearLayout(this);
@@ -98,7 +166,7 @@ public class MainActivity extends Activity {
 
         TextView title = new TextView(this);
         title.setText("副屏导航 v" + NavStore.APP_VER);
-        title.setTextSize(22);
+        title.setTextSize(24);
         title.setTypeface(UiKit.font(true));
         title.setTextColor(UiKit.TEXT_HI);
         header.addView(title);
@@ -109,6 +177,7 @@ public class MainActivity extends Activity {
         sub.setTypeface(UiKit.font(false));
         sub.setTextColor(UiKit.TEXT_MID);
         sub.setPadding(0, dp(6), 0, 0);
+        attachDevTap(sub);
         header.addView(sub);
 
         wHeaderChip = new TextView(this);
@@ -179,7 +248,9 @@ public class MainActivity extends Activity {
             @Override public void onClick(View v) { pingBoardStatus(); }
         });
 
-        // ② 高德 Key
+        // ② 高德 Key（归入「导航设置」Tab）
+        root = root2;
+        pageHeaderWithDev(root, "导航设置", "高德算路 Key · 地图画布 · 三页天气 · 图层与走过路线");
         LinearLayout c2 = UiKit.card(this, root, "高德 Web 服务 Key · 仅存本机", 2);
         keyInput = UiKit.input(this, "粘贴 Key（32位字符）", sp.getString("amap_key", ""));
         c2.addView(keyInput);
@@ -206,18 +277,20 @@ public class MainActivity extends Activity {
 
         c2.addView(UiKit.hint(this, "免费申请：电脑打开 lbs.amap.com → 控制台 → 应用管理 → 创建应用 → 添加 Key → 服务平台选「Web服务」。注意不要选成「Web端(JS API)」或「Android平台」。"));
 
-        // ③ 目的地与开始导航
+        // ③ 目的地与开始导航（归入「导航」Tab）
+        root = root0;
         LinearLayout c3 = UiKit.card(this, root, "一键导航 · 高德算路推副屏", 3);
         LinearLayout mRow = new LinearLayout(this);
-        btnBike = mkBtn("骑行/电动车", UiKit.GLASS, 13);
-        btnCar = mkBtn("驾车", UiKit.GLASS, 13);
+        btnCar = mkBtn("🚗 驾车导航", UiKit.GLASS, 14);
         btnWalk = mkBtn("步行", UiKit.GLASS, 13);
-        btnMotor = mkBtn("摩托·网页", UiKit.GLASS, 13);
-        mRow.addView(btnBike, weightLp());
-        mRow.addView(btnCar, weightLp());
+        btnBike = mkBtn("骑行", UiKit.GLASS, 13);
+        btnMotor = mkBtn("摩托", UiKit.GLASS, 13);
+        mRow.addView(btnCar, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 3));
         mRow.addView(btnWalk, weightLp());
-        mRow.addView(btnMotor, weightLp());
         c3.addView(mRow);
+        c3.addView(UiKit.hint(this, "默认按驾车路线规划（支持高速、高架与机动车道），不会自动套用骑行或摩托路线。"));
+        btnBike.setVisibility(View.GONE);
+        btnMotor.setVisibility(View.GONE);
         refreshModeButtons();
         btnBike.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { setMode("bike"); } });
         btnCar.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { setMode("car"); } });
@@ -286,6 +359,7 @@ public class MainActivity extends Activity {
         });
 
         // ④ 地图画布增强（真实水系/绿地/建筑多边形 + 随速缩放）
+        root = root2;
         LinearLayout cMap = UiKit.card(this, root, "地图画布增强 · 彩色多边形与比例尺", 4);
         btnAutoMpp = mkBtn("", UiKit.ACCENT, 14);
         btnAutoMpp.setLayoutParams(fullLp());
@@ -362,8 +436,11 @@ public class MainActivity extends Activity {
         });
         cW.addView(UiKit.hint(this, "不填任何 Key 也有完整天气：Open-Meteo 免 Key 提供温湿度、风向风力、体感、高低温、未来5小时逐小时预报、15~60分钟短时降水与 AQI。填和风 Host+Key 后额外叠加官方气象预警。板端操作：桌面下滑（或点这里打开天气页）进入，轻点屏幕在「天气主页 → 降水+AQI → 官方预警」三页循环切换，下滑或点「桌面」返回。"));
 
-        // ⑥ 音乐显示与遥控
-        LinearLayout cMu = UiKit.card(this, root, "音乐显示与遥控 · 封面 / 歌词 / 拉起播放器", 6);
+        // ⑥ 音乐显示与遥控 + 副屏显示配置（归入「副屏设置」Tab）
+        root = root1;
+        pageHeaderWithDev(root, "副屏设置", "亮度 · 8 套主题色块 · 地图图层 · 走过路线 · 音乐遥控（只借鉴交互，保留曜石黑微光风格）");
+        buildBoardConfigCard();
+        LinearLayout cMu = UiKit.card(this, root, "音乐遥控 · 副屏只显示与遥控，喇叭不放歌", 6);
         Button bMusicPerm = mkBtn("开启音乐读取权限（通知使用权，听歌名封面必开）", UiKit.ACCENT, 14);
         bMusicPerm.setLayoutParams(fullLp());
         cMu.addView(bMusicPerm);
@@ -404,7 +481,15 @@ public class MainActivity extends Activity {
         bOpenPlayer.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { testMusicCmd(MediaBridge.CMD_OPEN_APP); }
         });
-        cMu.addView(UiKit.hint(this, "音乐发声仍在手机（或手机连的车载蓝牙）——副屏通过 BLE 显示封面/歌名/歌词并遥控手机播放。板端音乐页底部三个圆钮可上一首/暂停/下一首，左右滑也可切歌，点封面或歌名反向打开手机播放器。歌词来自媒体会话或通知栏歌词行（QQ音乐/网易云可在设置里开启「通知栏歌词」）。"));
+        LinearLayout volRow = new LinearLayout(this);
+        Button bVolDown = mkBtn("音量 -（调手机）", UiKit.GLASS, 13);
+        Button bVolUp = mkBtn("音量 +（调手机）", UiKit.GLASS, 13);
+        volRow.addView(bVolDown, weightLp());
+        volRow.addView(bVolUp, weightLp());
+        cMu.addView(volRow);
+        bVolDown.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { testMusicCmd(MediaBridge.CMD_VOL_DOWN); } });
+        bVolUp.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { testMusicCmd(MediaBridge.CMD_VOL_UP); } });
+        cMu.addView(UiKit.hint(this, "音乐只从手机或车载蓝牙发声，副屏喇叭不外放歌曲（避免小喇叭音质差）。副屏只同步显示封面/歌名/歌手/歌词/进度并遥控：三个圆钮上一首/播放暂停/下一首，左右滑封面切歌，点封面播放暂停，点歌名/歌手反向拉起手机播放器；音量 +/- 与底部音量条直接调「手机媒体音量」，副屏弹出中央毛玻璃音量表盘。歌词来自媒体会话或通知栏歌词行（QQ音乐/网易云可在设置里开启「通知栏歌词」）。"));
 
         // ⑦ 实时运行状态
         LinearLayout cSt = UiKit.card(this, root, "实时运行状态", 7);
@@ -418,13 +503,41 @@ public class MainActivity extends Activity {
         statusText.setLayoutParams(fullLp());
         cSt.addView(statusText);
 
+        // 开发者选项卡（连点任意页面副标题 5 次显隐）
+        root = root2;
+        cDev = UiKit.card(this, root, "开发者选项 · 诊断与调试", 9);
+        cDev.addView(UiKit.hint(this, "此卡默认隐藏：在 2 秒内连续点击页面副标题 5 次即可切换显示/隐藏。"));
+        Button bDiagBle = mkBtn("测试板端 /status（HTTP 直连）", UiKit.GLASS, 13);
+        bDiagBle.setLayoutParams(fullLp());
+        cDev.addView(bDiagBle);
+        bDiagBle.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { pingBoardStatus(); }
+        });
+        Button bCopyDiag = mkBtn("复制完整诊断信息到剪贴板", UiKit.ACCENT, 13);
+        bCopyDiag.setLayoutParams(fullLp());
+        cDev.addView(bCopyDiag);
+        bCopyDiag.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                refreshStatus();
+                android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                if (cm != null) {
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("nav_diag", statusText.getText().toString()
+                            + "\nBLE MTU=" + NavStore.bleMtu + " transport=" + NavStore.transport));
+                    toast("已复制诊断信息到剪贴板");
+                }
+            }
+        });
+        if (sp.getBoolean("dev_mode", false)) cDev.setVisibility(View.VISIBLE);
+        else cDev.setVisibility(View.GONE);
+
+        selectTab(0);
         requestPermissionsIfNeeded();
         setTransport(sp.getString("transport", "ble"));
         sendServiceAction(BridgeService.ACTION_REFRESH_WEATHER, null, true);
         Intent in = getIntent();
         if (in != null && Intent.ACTION_SEND.equals(in.getAction())) {
             String shared = in.getStringExtra(Intent.EXTRA_TEXT);
-            if (shared != null && shared.length() > 0) applyShare(shared);
+            if (shared != null && shared.length() > 0) { selectTab(0); applyShare(shared); }
         }
     }
 
@@ -434,7 +547,7 @@ public class MainActivity extends Activity {
         setIntent(intent);
         if (intent != null && Intent.ACTION_SEND.equals(intent.getAction())) {
             String shared = intent.getStringExtra(Intent.EXTRA_TEXT);
-            if (shared != null && shared.length() > 0) applyShare(shared);
+            if (shared != null && shared.length() > 0) { selectTab(0); applyShare(shared); }
         }
     }
 
@@ -499,8 +612,8 @@ public class MainActivity extends Activity {
     }
 
     private void refreshModeButtons() {
-        recolorButton(btnBike, "骑行/电动车", "bike".equals(mode) ? Color.rgb(26, 127, 75) : Color.rgb(90, 100, 115));
-        recolorButton(btnCar, "驾车", "car".equals(mode) ? Color.rgb(26, 127, 75) : Color.rgb(90, 100, 115));
+        recolorButton(btnBike, "骑行", "bike".equals(mode) ? Color.rgb(26, 127, 75) : Color.rgb(90, 100, 115));
+        recolorButton(btnCar, "🚗 驾车导航", "car".equals(mode) ? Color.rgb(26, 127, 75) : Color.rgb(90, 100, 115));
         recolorButton(btnWalk, "步行", "walk".equals(mode) ? Color.rgb(26, 127, 75) : Color.rgb(90, 100, 115));
         if (btnMotor != null) recolorButton(btnMotor, "摩托·网页", "motor".equals(mode) ? Color.rgb(26, 127, 75) : Color.rgb(90, 100, 115));
     }
@@ -741,7 +854,9 @@ public class MainActivity extends Activity {
                     selectedPoi = null;
                     runOnUiThread(new Runnable() {
                         @Override public void run() {
-                            if (r.mode != null && r.mode.length() > 0) mode = r.mode;
+                            // 驾车铁律：分享链接即使带骑行/摩托模式也不切换，仅保留步行特例，其余一律驾车
+                            mode = "walk".equals(r.mode) ? "walk" : "car";
+                            selectTab(0);
                             refreshModeButtons();
                             destInput.setText(r.toName.length() > 0 ? r.toName
                                     : String.format(java.util.Locale.US, "%.6f,%.6f", r.toLon, r.toLat));
@@ -949,12 +1064,9 @@ public class MainActivity extends Activity {
                         }
                     }
                     java.util.List<String> modeList = new java.util.ArrayList<String>();
-                    String firstMode = (shareRoute != null && shareRoute.mode != null && shareRoute.mode.length() > 0)
-                            ? shareRoute.mode : mode;
+                    // 驾车用户：始终优先用户在 APP 选定的出行方式（默认 car）；car 失败只重试 car，不降级步行/骑行
+                    String firstMode = ("walk".equals(mode) || "car".equals(mode)) ? mode : "car";
                     modeList.add(firstMode);
-                    for (String m : ("motor".equals(firstMode) ? new String[]{"car", "bike", "walk"} : new String[]{firstMode, "car", "bike", "walk"})) {
-                        if (!modeList.contains(m)) modeList.add(m);
-                    }
 
                     AmapNav.RoutePlan rp = null;
                     String originSrc = "";
@@ -1159,9 +1271,16 @@ public class MainActivity extends Activity {
         sb.append("【通知使用权】").append(hasNotif ? "已开启" : "未开启（不开读不到音乐歌名封面！点上方「开启音乐读取权限」胶囊开启）").append('\n');
         sb.append("【天气状态】").append(NavStore.weatherSummary).append('\n');
         sb.append("【地图色块】").append(NavStore.mapPreviewMsg).append('\n');
+        if (NavStore.musicVolPct >= 0) {
+            sb.append("【手机媒体音量】").append(NavStore.musicVolPct).append("%（副屏加减/音量条可调）\n");
+        }
         if (NavStore.musicTitle.length() > 0) {
             sb.append("【手机音乐】").append(NavStore.musicTitle).append(" - ").append(NavStore.musicArtist)
-              .append(NavStore.musicPlaying ? "（播放中，已推副屏）" : "（已暂停）").append('\n');
+              .append(NavStore.musicPlaying ? "（播放中，已推副屏）" : "（已暂停）");
+            if (NavStore.musicDurMs > 0) {
+                sb.append(" · ").append(fmtDur(NavStore.musicPosMs)).append("/").append(fmtDur(NavStore.musicDurMs));
+            }
+            sb.append('\n');
             sb.append("【封面/歌词】").append(MediaBridge.lastDiag)
               .append(NavStore.musicLyric.length() > 0 ? " · 歌词：" + NavStore.musicLyric : "").append('\n');
         } else {
@@ -1196,6 +1315,304 @@ public class MainActivity extends Activity {
                 startBleFlow();
             }
         }
+    }
+
+    private void makeTabPage(FrameLayout parent, int idx) {
+        ScrollView sv = new ScrollView(this);
+        sv.setBackgroundColor(UiKit.BG);
+        sv.setVerticalScrollBarEnabled(false);
+        LinearLayout r = new LinearLayout(this);
+        r.setOrientation(LinearLayout.VERTICAL);
+        r.setPadding(dp(16), dp(14), dp(16), dp(24));
+        sv.addView(r);
+        parent.addView(sv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        if (idx == 0) { sv0 = sv; root0 = r; }
+        else if (idx == 1) { sv1 = sv; root1 = r; }
+        else { sv2 = sv; root2 = r; }
+    }
+
+    private void selectTab(int idx) {
+        if (idx < 0 || idx > 2) return;
+        currentTab = idx;
+        sv0.setVisibility(idx == 0 ? View.VISIBLE : View.GONE);
+        sv1.setVisibility(idx == 1 ? View.VISIBLE : View.GONE);
+        sv2.setVisibility(idx == 2 ? View.VISIBLE : View.GONE);
+        for (int i = 0; i < 3; i++) {
+            if (i == idx) {
+                tabPills[i].setBackground(UiKit.shape(0xFF162840, UiKit.ACCENT, dp(22)));
+                tabLabels[i].setTextColor(UiKit.ICE);
+                tabIcons[i].setColor(UiKit.ICE);
+            } else {
+                tabPills[i].setBackground(UiKit.shape(Color.TRANSPARENT, Color.TRANSPARENT, dp(22)));
+                tabLabels[i].setTextColor(UiKit.TEXT_QUIET);
+                tabIcons[i].setColor(UiKit.TEXT_QUIET);
+            }
+        }
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (currentTab != 0) selectTab(0);
+        else super.onBackPressed();
+    }
+
+    private void pageHeaderWithDev(LinearLayout parent, String title, String subtitle) {
+        TextView s = SettingWidgets.pageHeader(this, parent, title, subtitle);
+        attachDevTap(s);
+    }
+
+    private long devTapFirstTs = 0L;
+    private int devTapCount = 0;
+    private void attachDevTap(final TextView tv) {
+        if (tv == null) return;
+        tv.setClickable(true);
+        tv.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                long now = System.currentTimeMillis();
+                if (now - devTapFirstTs > 2000L) { devTapFirstTs = now; devTapCount = 0; }
+                devTapCount++;
+                if (devTapCount >= 5) {
+                    devTapCount = 0;
+                    boolean on = !sp.getBoolean("dev_mode", false);
+                    sp.edit().putBoolean("dev_mode", on).apply();
+                    if (cDev != null) cDev.setVisibility(on ? View.VISIBLE : View.GONE);
+                    toast(on ? "开发者选项已开启（在「导航设置」底部）" : "开发者选项已隐藏");
+                }
+            }
+        });
+    }
+
+    private void scheduleCfgPush(int debounceMs) {
+        uiHandler.removeCallbacks(cfgPushDebounced);
+        uiHandler.postDelayed(cfgPushDebounced, debounceMs);
+    }
+
+    private void pushCfgImmediate() {
+        uiHandler.removeCallbacks(cfgPushDebounced);
+        sendServiceAction(BridgeService.ACTION_PUSH_CFG, null, false);
+    }
+
+    private static String fmtDur(long ms) {
+        long s = ms / 1000L;
+        return String.format(java.util.Locale.US, "%02d:%02d", s / 60, s % 60);
+    }
+
+    // 与固件 kMapPresets 完全一致的 8 套主题参数
+    private static final String[] THEME_NAMES = {"极简夜", "罪恶都市", "VICE日", "GTA暗夜", "霓虹夜", "极简日", "蓝图", "雷达夜"};
+    private static final int[][] THEME_COLORS = {
+        {0xFF101418, 0xFF181C29, 0xFF182431, 0xFF0865FF, 0xFF39455A},
+        {0xFF211839, 0xFF104139, 0xFF08455A, 0xFFF749C6, 0xFF634D8C},
+        {0xFFE7DBCE, 0xFF73C36B, 0xFF4AC7DE, 0xFFF749C6, 0xFF313039},
+        {0xFF101818, 0xFF102C18, 0xFF102039, 0xFFAD65FF, 0xFF5A5D6B},
+        {0xFF000408, 0xFF002018, 0xFF180839, 0xFFFF00AD, 0xFF0096B5},
+        {0xFFF7FBFF, 0xFFE7EFF7, 0xFFDEE7F7, 0xFF0865FF, 0xFFC6CFDE},
+        {0xFF001839, 0xFF10305A, 0xFF184984, 0xFFFFD339, 0xFFADC7EF},
+        {0xFF001808, 0xFF003018, 0xFF001021, 0xFF52FF84, 0xFF086931}
+    };
+
+    private class ThemeSwatchView extends View {
+        private final int themeIdx;
+        private final android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        ThemeSwatchView(android.content.Context ctx, int idx) { super(ctx); themeIdx = idx; }
+        @Override protected void onDraw(android.graphics.Canvas c) {
+            super.onDraw(c);
+            float w = getWidth(), h = getHeight();
+            int[] cc = THEME_COLORS[themeIdx];
+            paint.setStyle(android.graphics.Paint.Style.FILL);
+            paint.setColor(cc[0]); c.drawRect(0, 0, w, h, paint);
+            // 公园绿地多边形 + 水系河道 + 道路 + 发光主路线
+            paint.setColor(cc[1]);
+            c.drawCircle(w * 0.22f, h * 0.28f, w * 0.2f, paint);
+            c.drawCircle(w * 0.84f, h * 0.72f, w * 0.24f, paint);
+            paint.setColor(cc[4]);
+            paint.setStrokeWidth(h * 0.07f);
+            c.drawLine(0, h * 0.78f, w, h * 0.22f, paint);
+            paint.setColor(cc[2]);
+            paint.setStrokeWidth(h * 0.13f);
+            c.drawLine(w * 0.6f, 0, w * 0.35f, h, paint);
+            // 主路线折线
+            android.graphics.Path path = new android.graphics.Path();
+            path.moveTo(w * 0.12f, h * 0.9f);
+            path.lineTo(w * 0.42f, h * 0.62f);
+            path.lineTo(w * 0.58f, h * 0.28f);
+            path.lineTo(w * 0.88f, h * 0.12f);
+            paint.setColor(cc[3]);
+            paint.setStyle(android.graphics.Paint.Style.STROKE);
+            paint.setStrokeWidth(h * 0.09f);
+            paint.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+            paint.setStrokeJoin(android.graphics.Paint.Join.ROUND);
+            c.drawPath(path, paint);
+            paint.setStyle(android.graphics.Paint.Style.FILL);
+            c.drawCircle(w * 0.42f, h * 0.62f, h * 0.085f, paint);
+        }
+    }
+
+    private void refreshThemeSelection() {
+        int cur = sp.getInt("cfg_theme", -1);
+        for (int i = 0; i < 8; i++) {
+            if (themeCards[i] == null) continue;
+            if (i == cur) themeCards[i].setBackground(UiKit.shape(0xFF162840, UiKit.ICE, dp(14)));
+            else themeCards[i].setBackground(UiKit.shape(0xFF0B1019, UiKit.BORDER, dp(14)));
+        }
+    }
+
+    private void buildBoardConfigCard() {
+        LinearLayout cCfg = UiKit.card(this, root1, "副屏显示与地图设置 · 即时生效", 0);
+        // 1. 亮度
+        int savedBr = sp.getInt("cfg_bri", -1);
+        briValueLbl = new TextView(this);
+        briValueLbl.setText(savedBr >= 10 ? ("副屏背光亮度：" + savedBr + "%（拖动滑条实时预览）") : "副屏背光亮度：跟随板端（拖动或点档位立即设置）");
+        briValueLbl.setTextSize(13.5f);
+        briValueLbl.setTypeface(UiKit.font(false));
+        briValueLbl.setTextColor(UiKit.TEXT_HI);
+        cCfg.addView(briValueLbl);
+
+        briSeek = new SeekBar(this);
+        briSeek.setMax(90); // 10..100%
+        briSeek.setProgress(savedBr >= 10 ? Math.min(90, savedBr) - 10 : 70);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = dp(6);
+        briSeek.setLayoutParams(slp);
+        cCfg.addView(briSeek);
+        briSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                if (!fromUser) return;
+                int pct = progress + 10;
+                sp.edit().putInt("cfg_bri", pct).apply();
+                briValueLbl.setText("副屏背光亮度：" + pct + "%（实时预览中）");
+                scheduleCfgPush(140);
+            }
+            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
+            @Override public void onStopTrackingTouch(SeekBar seekBar) {
+                int pct = seekBar.getProgress() + 10;
+                sp.edit().putInt("cfg_bri", pct).apply();
+                briValueLbl.setText("副屏背光亮度：" + pct + "%（已下发）");
+                pushCfgImmediate();
+            }
+        });
+        LinearLayout briBtns = new LinearLayout(this);
+        int[] presets = {25, 50, 75, 100};
+        for (int i = 0; i < presets.length; i++) {
+            final int val = presets[i];
+            Button b = mkBtn(val + "%", UiKit.GLASS, 12);
+            b.setPadding(dp(4), dp(7), dp(4), dp(7));
+            briBtns.addView(b, weightLp());
+            b.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    sp.edit().putInt("cfg_bri", val).apply();
+                    briSeek.setProgress(val - 10);
+                    briValueLbl.setText("副屏背光亮度：" + val + "%（已下发）");
+                    pushCfgImmediate();
+                }
+            });
+        }
+        cCfg.addView(briBtns);
+
+        SettingWidgets.divider(cCfg);
+        // 2. 8 套主题色块选择
+        SettingWidgets.subhead(cCfg, "地图主题（与副屏 kMapPresets 一一对应，点色块立即切换）");
+        int selTh = sp.getInt("cfg_theme", -1);
+        LinearLayout grid = new LinearLayout(this);
+        grid.setOrientation(LinearLayout.VERTICAL);
+        for (int r = 0; r < 4; r++) {
+            LinearLayout row = new LinearLayout(this);
+            for (int col = 0; col < 2; col++) {
+                final int idx = r * 2 + col;
+                LinearLayout card = new LinearLayout(this);
+                card.setOrientation(LinearLayout.VERTICAL);
+                card.setPadding(dp(7), dp(7), dp(7), dp(7));
+                card.setClickable(true);
+                card.setBackground(UiKit.shape(idx == selTh ? 0xFF162840 : 0xFF0B1019,
+                        idx == selTh ? UiKit.ICE : UiKit.BORDER, dp(14)));
+                ThemeSwatchView sw = new ThemeSwatchView(this, idx);
+                LinearLayout.LayoutParams swlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46));
+                card.addView(sw, swlp);
+                TextView tn = new TextView(this);
+                tn.setText(THEME_NAMES[idx]);
+                tn.setTextSize(11.5f);
+                tn.setTypeface(UiKit.font(true));
+                tn.setTextColor(UiKit.TEXT_HI);
+                tn.setGravity(Gravity.CENTER);
+                tn.setPadding(0, dp(5), 0, 0);
+                card.addView(tn);
+                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+                clp.leftMargin = dp(4); clp.rightMargin = dp(4); clp.topMargin = dp(4);
+                row.addView(card, clp);
+                card.setOnClickListener(new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        sp.edit().putInt("cfg_theme", idx).apply();
+                        refreshThemeSelection();
+                        pushCfgImmediate();
+                        toast("已下发主题「" + THEME_NAMES[idx] + "」到副屏");
+                    }
+                });
+                themeCards[idx] = card;
+            }
+            grid.addView(row);
+        }
+        cCfg.addView(grid);
+
+        SettingWidgets.divider(cCfg);
+        // 3. 方向、走过路线、清爽模式
+        SettingWidgets.toggle(cCfg, "北朝上（关闭为车头朝上）", "与板端罗盘切换一致，默认开启", sp.getInt("cfg_north", 1) != 0,
+                new SettingWidgets.OnToggle() {
+                    @Override public void onToggle(boolean on) {
+                        sp.edit().putInt("cfg_north", on ? 1 : 0).apply();
+                        pushCfgImmediate();
+                    }
+                });
+        SettingWidgets.divider(cCfg);
+        TextView trailTitle = new TextView(this);
+        trailTitle.setText("走过路线显示方式");
+        trailTitle.setTextSize(14.5f);
+        trailTitle.setTypeface(UiKit.font(false));
+        trailTitle.setTextColor(UiKit.TEXT_HI);
+        trailTitle.setPadding(0, dp(8), 0, 0);
+        cCfg.addView(trailTitle);
+        SettingWidgets.segmented(cCfg, new String[]{"变灰（保留全程轨迹）", "擦除（只留前方亮线）"},
+                sp.getInt("cfg_trail", 0), new SettingWidgets.OnSeg() {
+                    @Override public void onSelect(int idx) {
+                        sp.edit().putInt("cfg_trail", idx).apply();
+                        pushCfgImmediate();
+                    }
+                });
+        SettingWidgets.divider(cCfg);
+        SettingWidgets.toggle(cCfg, "清爽模式", "隐藏海拔卡、温度卡与地图上的主题切换胶囊，画面更干净", sp.getInt("cfg_clean", 0) != 0,
+                new SettingWidgets.OnToggle() {
+                    @Override public void onToggle(boolean on) {
+                        sp.edit().putInt("cfg_clean", on ? 1 : 0).apply();
+                        pushCfgImmediate();
+                    }
+                });
+
+        SettingWidgets.subhead(cCfg, "彩色多边形图层开关");
+        final int am0 = sp.getInt("cfg_area_mask", 15);
+        final String[] layerNames = {"建筑轮廓（楼块灰色多边形）", "水系河流（蓝色水面）", "公园绿地（绿色植被）", "街区色块（底色街区）"};
+        final String[] layerSubs = {"对应地图建筑图层", "对应地图水系图层", "对应地图绿地图层", "对应地图街区底色图层"};
+        for (int i = 0; i < 4; i++) {
+            final int bit = 1 << i;
+            final boolean on0 = (am0 & bit) != 0;
+            SettingWidgets.toggle(cCfg, layerNames[i], layerSubs[i], on0, new SettingWidgets.OnToggle() {
+                @Override public void onToggle(boolean on) {
+                    int am = sp.getInt("cfg_area_mask", 15);
+                    am = on ? (am | bit) : (am & ~bit);
+                    sp.edit().putInt("cfg_area_mask", am & 15).apply();
+                    pushCfgImmediate();
+                }
+            });
+            if (i < 3) SettingWidgets.divider(cCfg);
+        }
+
+        Button bSyncCfg = mkBtn("把当前 APP 全部设置同步到副屏（板端重启后点这里恢复）", UiKit.ACCENT, 13);
+        bSyncCfg.setLayoutParams(fullLp());
+        cCfg.addView(bSyncCfg);
+        bSyncCfg.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                pushCfgImmediate();
+                toast("已通过蓝牙 BLE 与 WiFi 双通道下发亮度/主题/图层配置");
+            }
+        });
+        cCfg.addView(UiKit.hint(this, "所有开关、分段项、亮度与主题均真实写入副屏并保存在板端 NVS（断电重启不丢），也可在本页一键恢复。BLE 与 WiFi 双通道同时尝试下发，走当前通道或备用通道都能生效。"));
     }
 
     @Override

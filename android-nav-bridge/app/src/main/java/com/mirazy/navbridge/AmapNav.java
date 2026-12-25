@@ -33,7 +33,7 @@ public class AmapNav {
 
     public static class RoutePlan {
         public String name = "";
-        public String mode = "bike";
+        public String mode = "car";
         public double[] lats = new double[0];
         public double[] lons = new double[0];
         public double[] cum = new double[0];
@@ -138,9 +138,9 @@ public class AmapNav {
             keyErr = new Exception("未填写高德 Key");
         }
 
-        // 免 Key 网页兜底：优先同模式，骑行再依次尝试摩托两轮路线、步行
+        // 免 Key 网页兜底：严格同模式降级。驾车只走驾车路线，绝不退化成步行/骑行/摩托路线。
         String[] webCandidates = "bike".equals(mode)
-                ? new String[]{"bike", "walk"} : new String[]{mode, "walk"};
+                ? new String[]{"bike", "walk"} : ("walk".equals(mode) ? new String[]{"walk"} : new String[]{"car"});
         StringBuilder webFail = new StringBuilder();
         for (String wm : webCandidates) {
             try {

@@ -57,6 +57,10 @@ public class NavStore {
     public static volatile boolean musicPlaying = false;
     public static volatile android.graphics.Bitmap musicCover = null;
     public static volatile long musicTs = 0L;
+    public static volatile long musicDurMs = 0L;
+    public static volatile long musicPosMs = 0L;
+    public static volatile long musicPosTs = 0L;
+    public static volatile int musicVolPct = -1;
     public static volatile String musicPkg = "";
     // 通知栏兜底：部分音乐 App 不在 MediaSession 元数据给封面/歌词，但通知栏会带
     public static volatile android.graphics.Bitmap notifCover = null;

@@ -338,17 +338,17 @@ public class WeatherBridge {
         }
     }
 
+    // 驾车行车安全提示（控制在 56 个汉字以内，适配副屏 alert_text[180] 字节容量）
     private static String localAdvice(WeatherData d) {
         StringBuilder sb = new StringBuilder();
-        if (d.icon == 6) sb.append("有雷暴天气，请避免户外高处与空旷地带，及时进入室内避险。");
-        else if (d.precipProb >= 50 || d.precipMm10 > 0) sb.append(String.format(Locale.US, "未来一小时降水概率 %d%%，出行请携带雨具、注意路面湿滑。", d.precipProb));
-        else sb.append("未来一小时无明显降水，路面干燥。");
-        if (d.windLevel >= 6) sb.append(" 当前风力较大（").append(d.windLevel).append("级），注意防风，骑行请减速。");
-        if (d.tempC10 >= 350) sb.append(" 气温偏高（≥35°C），注意补水防晒防中暑。");
-        else if (d.tempC10 <= 0) sb.append(" 气温低于冰点，注意防寒保暖与道路结冰。");
-        if (d.aqi > 100) sb.append(" 空气质量").append(WeatherData.aqiLevelText(d.aqi)).append("，敏感人群建议减少长时间户外剧烈运动。");
-        else if (d.aqi >= 0) sb.append(" 当前空气质量").append(WeatherData.aqiLevelText(d.aqi)).append("，适宜户外活动。");
-        sb.append(" 提示：在 APP 填入和风 Host+Key 后，此处自动显示官方气象预警。");
+        if (d.icon == 6) sb.append("有雷暴，驾车注意横风与积水，减速开灯。");
+        else if (d.precipProb >= 50 || d.precipMm10 > 0)
+            sb.append("降水概率").append(d.precipProb).append("%，路面湿滑，保持车距、开近光灯。");
+        else sb.append("短时无明显降水，路况良好。");
+        if (d.windLevel >= 6) sb.append(" 风力").append(d.windLevel).append("级注意横风，紧握方向盘、远离大货车。");
+        if (d.tempC10 >= 350) sb.append(" 高温注意胎压与轮胎状态。");
+        else if (d.tempC10 <= 0) sb.append(" 低温防道路结冰，缓踩油门。");
+        if (d.aqi > 100) sb.append(" 空气差建议关窗开内循环。");
         return sb.toString();
     }
 

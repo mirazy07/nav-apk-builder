@@ -614,9 +614,15 @@ public class BleClient {
             NavStore.bleConnected = true;
             NavStore.bleStatus = "副屏已连接 · MTU " + mtu + " · 心跳正常";
         } else if (type == BleProtocol.TYPE_MUSIC_CMD && len >= 1) {
-            MediaBridge.sendCommand(ctx,
-                    new android.content.ComponentName(ctx, NavNotificationListener.class),
-                    payload[0] & 0xff);
+            final int cmd = payload[0] & 0xff;
+            final int arg = (len >= 2) ? (payload[1] & 0xff) : -1;
+            final android.content.Context appCtx = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+            new Thread(new Runnable() {
+                @Override public void run() {
+                    MediaBridge.sendCommand(appCtx,
+                            new android.content.ComponentName(appCtx, NavNotificationListener.class), cmd, arg);
+                }
+            }, "media-cmd").start();
         }
     }
 }

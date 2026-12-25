@@ -56,6 +56,7 @@ public class BridgeService extends Service {
     public static final String ACTION_CLOSE_WEATHER = "com.mirazy.navbridge.CLOSE_WEATHER";
     public static final String ACTION_PUSH_MAP_NOW = "com.mirazy.navbridge.PUSH_MAP_NOW";
     public static final String ACTION_DEMO_MAP = "com.mirazy.navbridge.DEMO_MAP";
+    public static final String ACTION_PUSH_CFG = "com.mirazy.navbridge.PUSH_CFG";
 
     private static final String CH_ID = "nav_bridge_ch";
     private static final int NOTIF_ID = 2002;
@@ -221,6 +222,15 @@ public class BridgeService extends Service {
                 ensureLoopsRunning();
                 netExec.submit(new Runnable() {
                     @Override public void run() { pushColorMapPreview(demo); }
+                });
+                return START_STICKY;
+            }
+
+            if (ACTION_PUSH_CFG.equals(action)) {
+                // 显式分支：绝不能落入默认开启导航会话分支
+                ensureLoopsRunning();
+                netExec.submit(new Runnable() {
+                    @Override public void run() { pushBoardCfgNow(); }
                 });
                 return START_STICKY;
             }
@@ -437,6 +447,29 @@ public class BridgeService extends Service {
         // 1Hz 读取系统媒体会话；歌曲/播放状态变化时经 BLE 下发音乐页（封面仅切歌/封面晚到/重连时发一次，歌词轻量帧保留封面）
         MediaBridge.refresh(this, new android.content.ComponentName(this, NavNotificationListener.class));
         boolean bleReady = (bleClient != null && bleClient.isReady());
+        // 同步手机媒体进度与真实媒体音量到副屏：BLE 0x1A 轻量帧（替换未发旧帧）+ WiFi /mcstate 兜底
+        try {
+            long mNow = System.currentTimeMillis();
+            long posNow = NavStore.musicPosMs;
+            if (NavStore.musicPlaying && NavStore.musicPosTs > 0) posNow += (mNow - NavStore.musicPosTs);
+            if (posNow < 0) posNow = 0;
+            if (NavStore.musicDurMs > 0 && posNow > NavStore.musicDurMs) posNow = NavStore.musicDurMs;
+            if (bleReady) {
+                bleClient.sendTyped(BleProtocol.TYPE_MEDIA_STATE,
+                        BleProtocol.packMediaState(posNow, NavStore.musicDurMs, NavStore.musicVolPct), true);
+            }
+            if ((!bleReady || "wifi".equals(transport)) && (NavStore.musicTitle.length() > 0 || NavStore.musicVolPct >= 0)
+                    && mNow - lastWifiMcMs > 1500L) {
+                lastWifiMcMs = mNow;
+                final long pSend = posNow, dSend = NavStore.musicDurMs;
+                final int vSend = NavStore.musicVolPct;
+                netExec.submit(new Runnable() {
+                    @Override public void run() {
+                        httpGetBoardNow("/mcstate?p=" + pSend + "&d=" + dSend + "&v=" + vSend);
+                    }
+                });
+            }
+        } catch (Throwable ignored) {}
         if (!bleReady) {
             bleMusicSessionActive = false;
             coverSentForSong = false;
@@ -835,6 +868,51 @@ public class BridgeService extends Service {
             }
         });
         if (open) NavStore.weatherSummary = "已下发「打开副屏天气页」指令（桌面也可下滑进入，点屏循环3页）";
+    }
+
+    private volatile long lastWifiMcMs = 0L;
+
+    /** 读取 APP 保存的板端显示配置并同时通过 BLE 0x1B 与 WiFi /cfg 下发（th/br 为 -1 时不改动板端对应项） */
+    public void pushBoardCfgNow() {
+        try {
+            android.content.SharedPreferences sp = getSharedPreferences("navbridge", MODE_PRIVATE);
+            final int th = sp.getInt("cfg_theme", -1);
+            final int br = sp.getInt("cfg_bri", -1);
+            final int nu = sp.getInt("cfg_north", 1);
+            final int cl = sp.getInt("cfg_clean", 0);
+            final int tm = sp.getInt("cfg_trail", 0);
+            final int am = sp.getInt("cfg_area_mask", 15);
+            int flags = (nu != 0 ? 1 : 0) | (cl != 0 ? 2 : 0);
+            if (bleClient != null && bleClient.isReady()) {
+                try { bleClient.sendTyped(BleProtocol.TYPE_BOARD_CFG, BleProtocol.packBoardCfg(th, br, flags, tm, am), true); } catch (Throwable ignored) {}
+            }
+            StringBuilder q = new StringBuilder("/cfg?nu=").append(nu)
+                    .append("&cl=").append(cl).append("&tm=").append(tm).append("&am=").append(am);
+            if (th >= 0) q.append("&th=").append(th);
+            if (br >= 5) q.append("&br=").append(br);
+            final String path = q.toString();
+            netExec.submit(new Runnable() {
+                @Override public void run() { httpGetBoardNow(path); }
+            });
+        } catch (Throwable ignored) {}
+    }
+
+    /** 板端 HTTP GET（强制绕过代理，超时 2.5s，调用方须在工作线程） */
+    private void httpGetBoardNow(String pathAndQuery) {
+        HttpURLConnection c = null;
+        try {
+            String ip = boardIp;
+            String port = String.valueOf(boardPort);
+            c = (HttpURLConnection) new URL("http://" + ip + ":" + port + pathAndQuery).openConnection(Proxy.NO_PROXY);
+            c.setRequestMethod("GET");
+            c.setConnectTimeout(2500);
+            c.setReadTimeout(2500);
+            int rc = c.getResponseCode();
+            if (rc == 200) NavStore.lastBoardPing = "在线（配置/媒体同步正常）";
+        } catch (Throwable ignored) {
+        } finally {
+            if (c != null) c.disconnect();
+        }
     }
 
     private void postWifiRawNow(String json) {

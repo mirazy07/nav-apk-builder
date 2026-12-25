@@ -22,6 +22,9 @@ public class MediaBridge {
     public static final int CMD_TOGGLE = 2;
     public static final int CMD_NEXT = 3;
     public static final int CMD_OPEN_APP = 4;
+    public static final int CMD_VOL_DOWN = 5;
+    public static final int CMD_VOL_UP = 6;
+    public static final int CMD_VOL_SET = 7;
     public static volatile String lastDiag = "尚未读取";
     public static volatile String lastCmdDiag = "";
 
@@ -29,9 +32,44 @@ public class MediaBridge {
         return (MediaSessionManager) ctx.getSystemService(Context.MEDIA_SESSION_SERVICE);
     }
 
+    public static int readVolumePct(Context ctx) {
+        try {
+            android.media.AudioManager am = (android.media.AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) return -1;
+            int max = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC);
+            int cur = am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC);
+            if (max <= 0) return -1;
+            int pct = Math.round(cur * 100f / max);
+            if (pct < 0) pct = 0;
+            if (pct > 100) pct = 100;
+            return pct;
+        } catch (Throwable t) { return -1; }
+    }
+
+    private static boolean adjustPhoneVolume(Context ctx, int cmd, int arg) {
+        android.media.AudioManager am = (android.media.AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+        if (am == null) { lastCmdDiag = "音量调节失败：无音频服务"; return false; }
+        int max = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC);
+        if (max <= 0) max = 15;
+        if (cmd == CMD_VOL_SET) {
+            int pct = arg < 0 ? 0 : (arg > 100 ? 100 : arg);
+            int target = Math.round(pct * (float) max / 100f);
+            am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, target, 0);
+            NavStore.musicVolPct = readVolumePct(ctx);
+            lastCmdDiag = "已设定手机媒体音量 " + NavStore.musicVolPct + "%（副屏不发声音）";
+        } else {
+            int dir = (cmd == CMD_VOL_UP) ? android.media.AudioManager.ADJUST_RAISE : android.media.AudioManager.ADJUST_LOWER;
+            am.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, dir, 0);
+            NavStore.musicVolPct = readVolumePct(ctx);
+            lastCmdDiag = "已调" + (cmd == CMD_VOL_UP ? "大" : "小") + "手机媒体音量 → " + NavStore.musicVolPct + "%（手机发声）";
+        }
+        return true;
+    }
+
     /** 刷新 NavStore 中的媒体状态；无播放会话时清空。 */
     public static void refresh(Context ctx, ComponentName listener) {
         try {
+            NavStore.musicVolPct = readVolumePct(ctx);
             MediaSessionManager msm = manager(ctx);
             if (msm == null) return;
             List<MediaController> ctrls = msm.getActiveSessions(listener);
@@ -54,6 +92,9 @@ public class MediaBridge {
                 NavStore.musicCover = null;
                 NavStore.musicPlaying = false;
                 NavStore.musicPkg = "";
+                NavStore.musicDurMs = 0L;
+                NavStore.musicPosMs = 0L;
+                NavStore.musicPosTs = System.currentTimeMillis();
                 return;
             }
             NavStore.musicPkg = best.getPackageName() == null ? "" : best.getPackageName();
@@ -84,6 +125,22 @@ public class MediaBridge {
             NavStore.musicLyric = lyric;
             NavStore.musicCover = cover;
             NavStore.musicPlaying = playing;
+            long pos = 0L, dur = 0L;
+            try {
+                if (md != null) dur = md.getLong(MediaMetadata.METADATA_KEY_DURATION);
+            } catch (Throwable ignored) {}
+            if (st != null) {
+                try { pos = st.getPosition(); } catch (Throwable ignored) {}
+                if (pos < 0) pos = 0;
+                if (playing && st.getLastPositionUpdateTime() > 0) {
+                    long dt = android.os.SystemClock.elapsedRealtime() - st.getLastPositionUpdateTime();
+                    if (dt > 0 && dt < 30000L) pos += (long) (dt * st.getPlaybackSpeed());
+                }
+            }
+            if (dur > 0 && pos > dur) pos = dur;
+            NavStore.musicDurMs = dur;
+            NavStore.musicPosMs = pos;
+            NavStore.musicPosTs = now;
             NavStore.musicTs = now;
             lastDiag = title.length() > 0
                     ? "ok · " + (cover != null ? "有封面" : "无封面") + (lyric.length() > 0 ? " · 有歌词" : " · 无歌词")
@@ -100,7 +157,15 @@ public class MediaBridge {
 
     /** 副屏按键回传的播放控制 */
     public static void sendCommand(Context ctx, ComponentName listener, int cmd) {
+        sendCommand(ctx, listener, cmd, -1);
+    }
+
+    /** 带参数的控制指令：cmd=5/6/7 直接调手机媒体音量（不依赖活跃 MediaSession），1..4 控制当前播放器 */
+    public static void sendCommand(Context ctx, ComponentName listener, int cmd, int arg) {
         try {
+            if (cmd == CMD_VOL_DOWN || cmd == CMD_VOL_UP || cmd == CMD_VOL_SET) {
+                if (adjustPhoneVolume(ctx, cmd, arg)) return;
+            }
             MediaSessionManager msm = manager(ctx);
             if (msm == null) return;
             List<MediaController> ctrls = msm.getActiveSessions(listener);

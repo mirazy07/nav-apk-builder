@@ -23,7 +23,9 @@ public class BleProtocol {
     public static final byte TYPE_MUSIC_CMD = 0x15; // 副屏 -> 手机：播放控制 1=上一曲 2=播放/暂停 3=下一曲
     public static final byte TYPE_AREAS = 0x17;   // 手机 -> 副屏：水系/绿地/建筑多边形
     public static final byte TYPE_WEATHER = 0x18; // 手机 -> 副屏：完整天气/降水/AQI/预警
-    public static final byte TYPE_UI = 0x19;      // 手机 -> 副屏：页面控制（0关天气 1开天气 2切子页）
+    public static final byte TYPE_UI = 0x19;
+    public static final byte TYPE_MEDIA_STATE = (byte) 0x1A; // 手机 -> 副屏：媒体进度/时长/音量
+    public static final byte TYPE_BOARD_CFG = (byte) 0x1B;   // 手机 -> 副屏：显示配置（主题/亮度/北朝上/走过路线/图层）      // 手机 -> 副屏：页面控制（0关天气 1开天气 2切子页）
 
     public static int crc16(byte[] data, int off, int len) {
         int crc = 0xFFFF;
@@ -35,6 +37,13 @@ public class BleProtocol {
             }
         }
         return crc & 0xffff;
+    }
+
+    private static void putU32(byte[] b, int off, long v) {
+        b[off] = (byte) (v & 0xff);
+        b[off + 1] = (byte) ((v >> 8) & 0xff);
+        b[off + 2] = (byte) ((v >> 16) & 0xff);
+        b[off + 3] = (byte) ((v >> 24) & 0xff);
     }
 
     private static void putU16(byte[] b, int off, int v) {
@@ -291,6 +300,28 @@ public class BleProtocol {
     public static byte[] packMusic(String title, String artist, String lyric,
                                    boolean playing, Bitmap cover) {
         return packMusic565(title, artist, lyric, playing, encodeCover565(cover));
+    }
+
+    /** 媒体进度与手机媒体音量 9B：[pos_ms u32, dur_ms u32, vol_pct u8]（vol<0 发 255 由副屏忽略保持） */
+    public static byte[] packMediaState(long posMs, long durMs, int volPct) {
+        byte[] p = new byte[9];
+        if (posMs < 0) posMs = 0;
+        if (durMs < 0) durMs = 0;
+        putU32(p, 0, posMs);
+        putU32(p, 4, durMs);
+        p[8] = (byte) (volPct < 0 ? 255 : (volPct > 100 ? 100 : volPct));
+        return p;
+    }
+
+    /** 板端显示配置 5B：[theme, bri, flags(bit0北朝上 bit1清爽), trail, area_mask]（th<0 或 br<0 用哨兵让副屏保持原值） */
+    public static byte[] packBoardCfg(int th, int br, int flags, int tm, int am) {
+        byte[] p = new byte[5];
+        p[0] = (byte) (th >= 0 && th <= 7 ? th : 255);
+        p[1] = (byte) (br >= 5 && br <= 100 ? br : 0);
+        p[2] = (byte) (flags & 0xff);
+        p[3] = (byte) (tm != 0 ? 1 : 0);
+        p[4] = (byte) (am & 15);
+        return p;
     }
 
     /** 直接使用预编码封面字节；cover565 为 null 时不带封面（固件端同歌名保留旧封面） */

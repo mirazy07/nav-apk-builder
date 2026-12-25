@@ -182,6 +182,19 @@ public final class UiKit {
         return t;
     }
 
+    /** 线性插值两个 ARGB 颜色（t=0 返回 a，t=1 返回 b），供开关滑块与微光渐变使用 */
+    public static int lerpColor(int a, int b, float t) {
+        if (t <= 0f) return a;
+        if (t >= 1f) return b;
+        int aa = (a >>> 24) & 0xff, ar = (a >> 16) & 0xff, ag = (a >> 8) & 0xff, ab = a & 0xff;
+        int ba = (b >>> 24) & 0xff, br = (b >> 16) & 0xff, bg = (b >> 8) & 0xff, bb = b & 0xff;
+        int oa = (int) (aa + (ba - aa) * t + 0.5f);
+        int or = (int) (ar + (br - ar) * t + 0.5f);
+        int og = (int) (ag + (bg - ag) * t + 0.5f);
+        int ob = (int) (ab + (bb - ab) * t + 0.5f);
+        return (oa << 24) | (or << 16) | (og << 8) | ob;
+    }
+
     public static void enter(View v, int delayMs) {
         if (v == null) return;
         v.setAlpha(0f);
