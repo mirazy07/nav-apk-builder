@@ -76,7 +76,12 @@ public class NavNotificationListener extends NotificationListenerService {
             Object pic = ex.get(Notification.EXTRA_PICTURE);
             if (pic instanceof android.graphics.Bitmap) bmp = (android.graphics.Bitmap) pic;
             if (bmp == null && n.getLargeIcon() != null) {
-                try { bmp = n.getLargeIcon().getBitmap(); } catch (Throwable ignored) {}
+                try {
+                    android.graphics.drawable.Drawable d = n.getLargeIcon().loadDrawable(this);
+                    if (d instanceof android.graphics.drawable.BitmapDrawable) {
+                        bmp = ((android.graphics.drawable.BitmapDrawable) d).getBitmap();
+                    }
+                } catch (Throwable ignored) {}
             }
             if (bmp != null) {
                 NavStore.notifCover = bmp;
