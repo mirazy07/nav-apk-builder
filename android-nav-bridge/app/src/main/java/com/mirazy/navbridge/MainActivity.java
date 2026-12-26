@@ -215,7 +215,23 @@ public class MainActivity extends Activity {
         header.setOrientation(LinearLayout.VERTICAL);
         FrameLayout.LayoutParams hlp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         hlp.rightMargin = dp(140);
+        hlp.leftMargin = dp(72);
         headerBox.addView(header, hlp);
+
+        // APP 内左上角：马里奥头像（桌面 ic_launcher 与状态栏通知 ic_stat_nav 同为马里奥）
+        try {
+            ImageView marioAv = new ImageView(this);
+            marioAv.setImageResource(R.drawable.mario_avatar);
+            marioAv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            marioAv.setBackground(UiKit.shapeStroke(UiKit.COIN_GOLD, 0xFF5A1108, dp(14), 2));
+            marioAv.setClipToOutline(true);
+            marioAv.setPadding(dp(2), dp(2), dp(2), dp(2));
+            FrameLayout.LayoutParams malp = new FrameLayout.LayoutParams(dp(62), dp(62));
+            malp.leftMargin = dp(0);
+            malp.topMargin = dp(8);
+            marioAv.setLayoutParams(malp);
+            headerBox.addView(marioAv);
+        } catch (Throwable ignored) {}
 
         TextView badgeM = new TextView(this);
         badgeM.setText("★ 超级马里奥 ★");
