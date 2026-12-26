@@ -853,32 +853,79 @@ public class BridgeService extends Service {
     public static volatile String aiAlertName = "";
     public static volatile String aiAlertModel = "";
     public static volatile long aiAlertCardSeq = 0L;
-    private ScheduledExecutorService aiAlertExec;
-    private long aiAlertLastSeq = -1L;
-    private long aiAlertLastNotifMs = 0L;
-    private String aiAlertLastNotifKey = "";
-    private int aiAlertLastState = -1;
+    private static ScheduledExecutorService sAiAlertExec = null;
+    private static final Object sAiLock = new Object();
+    private static Context sAiAppCtx = null;
+    private static long aiAlertLastSeq = -1L;
+    private static long aiAlertLastNotifMs = 0L;
+    private static String aiAlertLastNotifKey = "";
+    private static int aiAlertLastState = -1;
     private static final String AI_ALERT_CH = "ai_task_alert_ch_v1";
 
-    private void startAiAlertLoop() {
-        if (aiAlertExec != null) aiAlertExec.shutdownNow();
-        aiAlertExec = Executors.newSingleThreadScheduledExecutor();
-        aiAlertExec.scheduleWithFixedDelay(new Runnable() {
-            @Override public void run() {
-                try { pollAiTaskAlert(); } catch (Throwable ignored) {}
-            }
-        }, 5, 3, TimeUnit.SECONDS);
+    private void startAiAlertLoop() { startAiAlertLoopStatic(this); }
+
+    /** Process-wide AI poller: survives BridgeService instance destroy / stopSelf; started by both Service & Activity. */
+    public static void startAiAlertLoopStatic(Context ctx) {
+        if (ctx == null) return;
+        synchronized (sAiLock) {
+            sAiAppCtx = ctx.getApplicationContext();
+            if (sAiAlertExec != null && !sAiAlertExec.isShutdown()) return;
+            sAiAlertExec = Executors.newSingleThreadScheduledExecutor();
+            sAiAlertExec.scheduleWithFixedDelay(new Runnable() {
+                @Override public void run() {
+                    try { pollAiTaskAlertStatic(); } catch (Throwable ignored) {}
+                }
+            }, 2, 3, TimeUnit.SECONDS);
+        }
     }
 
-    private void pollAiTaskAlert() {
-        HttpURLConnection c = null;
+    private static String nowHms() {
+        return new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(new java.util.Date());
+    }
+
+    private static String notifStatusText(Context ctx) {
         try {
-            URL u = new URL("http://" + boardIp + ":" + boardPort + "/aistate");
+            android.app.NotificationManager nmgr = (android.app.NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nmgr == null) return "服务异常";
+            boolean en = true;
+            if (Build.VERSION.SDK_INT >= 24) en = nmgr.areNotificationsEnabled();
+            String perm = (Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) ? "权限未授予" : "权限OK";
+            String chInfo = "";
+            if (Build.VERSION.SDK_INT >= 26) {
+                NotificationChannel ch = nmgr.getNotificationChannel(AI_ALERT_CH);
+                if (ch != null && ch.getImportance() <= NotificationManager.IMPORTANCE_LOW) chInfo = "渠道静默";
+            }
+            if (!en) return "系统通知已关闭";
+            if ("权限未授予".equals(perm)) return perm;
+            if (chInfo.length() > 0) return chInfo;
+            return "通知可用";
+        } catch (Throwable t) {
+            return "通知状态异常";
+        }
+    }
+
+    private static void pollAiTaskAlertStatic() {
+        HttpURLConnection c = null;
+        Context app = sAiAppCtx;
+        if (app == null) return;
+        String bip = "192.168.88.181";
+        try {
+            if (activeInstance != null && activeInstance.boardIp != null) bip = activeInstance.boardIp;
+            bip = app.getSharedPreferences("navbridge", Context.MODE_PRIVATE).getString("board_ip", bip);
+            int col = bip.indexOf(':');
+            if (col > 0) bip = bip.substring(0, col);
+        } catch (Throwable ignored) {}
+        try {
+            URL u = new URL("http://" + bip + ":8080/aistate");
             c = (HttpURLConnection) u.openConnection(Proxy.NO_PROXY);
             c.setConnectTimeout(2200);
             c.setReadTimeout(2600);
             c.setUseCaches(false);
-            if (c.getResponseCode() != 200) return;
+            int rc = c.getResponseCode();
+            if (rc != 200) {
+                NavStore.aiAlertDiag = nowHms() + " 拉取HTTP " + rc + " (" + bip + ") | " + notifStatusText(app);
+                return;
+            }
             ByteArrayOutputStream bos = new ByteArrayOutputStream();
             InputStream is = c.getInputStream();
             byte[] buf = new byte[512];
@@ -897,46 +944,68 @@ public class BridgeService extends Service {
             boolean stateJump = (aiAlertLastState != st);
             aiAlertLastSeq = seq;
             aiAlertLastState = st;
-            if (st != 1 && st != 3) return;
+            if (st != 1 && st != 3) {
+                NavStore.aiAlertDiag = nowHms() + " 拉取OK st=" + st + " · " + notifStatusText(app);
+                return;
+            }
             if (first || seqNew || stateJump) aiAlertCardSeq = System.currentTimeMillis();
 
             String key = st + "|" + nm + "|" + md;
             boolean want = false;
-            if (first && st == 1) want = true; // 服务启动即处于待确认：补一次系统通知防漏
+            if (first && st == 1) want = true;
             else if (stateJump) want = true;
             else if (seqNew && !key.equals(aiAlertLastNotifKey)) want = true;
             long nowMs = System.currentTimeMillis();
             if (want && (nowMs - aiAlertLastNotifMs > 3500L)) {
                 aiAlertLastNotifKey = key;
                 aiAlertLastNotifMs = nowMs;
-                postAiTaskNotification(st, pct, nm, md);
+                String res = postAiTaskNotificationStatic(app, st, pct, nm, md);
+                NavStore.aiAlertDiag = nowHms() + " 触发提醒:" + res + " · st=" + st;
+            } else {
+                NavStore.aiAlertDiag = nowHms() + " 拉取OK st=" + st + " · " + notifStatusText(app);
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            NavStore.aiAlertDiag = nowHms() + " 拉取失败:" + t.getMessage() + " (" + bip + ")";
         } finally {
             if (c != null) c.disconnect();
         }
     }
 
-    private void postAiTaskNotification(int st, int pct, String nm, String md) {
+    public static String testAiNotificationNow(Context ctx) {
+        startAiAlertLoopStatic(ctx);
+        String res = postAiTaskNotificationStatic(ctx.getApplicationContext(), 1, 50, "这是一条测试提醒：副屏与手机通知已连通", "WorkBuddy");
+        aiAlertState = 1; aiAlertPct = 50; aiAlertName = "这是一条测试提醒"; aiAlertModel = "WorkBuddy";
+        aiAlertCardSeq = System.currentTimeMillis();
+        NavStore.aiAlertDiag = nowHms() + " 手动测试:" + res;
+        return res;
+    }
+
+    private static String postAiTaskNotificationStatic(Context ctx, int st, int pct, String nm, String md) {
         try {
-            if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return;
-            NotificationManager nmgr = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-            if (nmgr == null) return;
+            if (ctx == null) return "无上下文";
+            // BUGFIX: POST_NOTIFICATIONS runtime permission exists ONLY on Android 13+ (API 33).
+            // Old code checked SDK>=23 which silently blocked ALL notifications on Android 8-12.
+            if (Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return "通知权限未授予";
+            android.app.NotificationManager nmgr = (android.app.NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nmgr == null) return "NotificationManager为空";
+            if (Build.VERSION.SDK_INT >= 24 && !nmgr.areNotificationsEnabled()) return "系统通知开关关闭";
             if (Build.VERSION.SDK_INT >= 26) {
                 NotificationChannel ch = new NotificationChannel(AI_ALERT_CH, "AI 任务确认与完成提醒", NotificationManager.IMPORTANCE_HIGH);
                 ch.enableVibration(true);
                 ch.setShowBadge(true);
                 ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
                 nmgr.createNotificationChannel(ch);
+                NotificationChannel got = nmgr.getNotificationChannel(AI_ALERT_CH);
+                if (got != null && got.getImportance() <= NotificationManager.IMPORTANCE_LOW) return "渠道被设为静默(请到通知设置调高)";
             }
-            Intent it = new Intent(this, MainActivity.class);
+            Intent it = new Intent(ctx, MainActivity.class);
             it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-            PendingIntent pi = PendingIntent.getActivity(this, 4101, it,
+            PendingIntent pi = PendingIntent.getActivity(ctx, 4101, it,
                     PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0));
             String title = (st == 1) ? "AI 任务需要你来确认" : "AI 任务已完成";
             String body = (nm != null && nm.length() > 0) ? nm : "当前任务";
             String mds = (md != null && md.length() > 0) ? md : "WorkBuddy";
-            Notification.Builder nb = (Build.VERSION.SDK_INT >= 26) ? new Notification.Builder(this, AI_ALERT_CH) : new Notification.Builder(this);
+            Notification.Builder nb = (Build.VERSION.SDK_INT >= 26) ? new Notification.Builder(ctx, AI_ALERT_CH) : new Notification.Builder(ctx);
             nb.setSmallIcon(R.drawable.ic_stat_nav)
               .setContentTitle(title)
               .setContentText(body)
@@ -948,7 +1017,10 @@ public class BridgeService extends Service {
               .setContentIntent(pi);
             if (Build.VERSION.SDK_INT < 26) nb.setDefaults(Notification.DEFAULT_SOUND | Notification.DEFAULT_VIBRATE);
             nmgr.notify(st == 1 ? 4101 : 4102, nb.build());
-        } catch (Throwable ignored) {}
+            return "已发出";
+        } catch (Throwable t) {
+            return "异常:" + t.getMessage();
+        }
     }
 
     private void startFg(String text) {
@@ -2114,7 +2186,7 @@ public class BridgeService extends Service {
         if (activeInstance == this) activeInstance = null;
         NavStore.bridgeRunning = false;
         if (pushExec != null) pushExec.shutdownNow();
-        if (aiAlertExec != null) aiAlertExec.shutdownNow();
+        // AI alert poller (sAiAlertExec) is process-wide static; intentionally keep running.
         if (loopCtrl != null) loopCtrl.shutdownNow();
         if (netExec != null) netExec.shutdownNow();
         try {

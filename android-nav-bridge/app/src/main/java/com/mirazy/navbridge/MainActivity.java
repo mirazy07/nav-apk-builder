@@ -130,8 +130,12 @@ public class MainActivity extends Activity {
     };
 
     @Override
+
+    private TextView aiDiagTv;
+
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        try { BridgeService.startAiAlertLoopStatic(getApplicationContext()); } catch (Throwable ignored) {}
         sp = getSharedPreferences("navbridge", MODE_PRIVATE);
         mode = sp.getString("mode", "car");
         // v3.8 起面向驾车用户：旧版本默认保存的 bike/motor 一次性迁移为 car（用户手动再选其他模式仍尊重）
@@ -248,7 +252,7 @@ public class MainActivity extends Activity {
         root.addView(aiAlertCard);
         uiHandler.postDelayed(new Runnable() {
             @Override public void run() {
-                try { updateAiAlertCard(); } catch (Throwable ignored) {}
+                try { updateAiAlertCard(); updateAiDiagView(); } catch (Throwable ignored) {}
                 if (!isFinishing()) uiHandler.postDelayed(this, 850L);
             }
         }, 1200L);
@@ -715,6 +719,42 @@ public class MainActivity extends Activity {
         bVolDown.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { testMusicCmd(MediaBridge.CMD_VOL_DOWN); } });
         bVolUp.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { testMusicCmd(MediaBridge.CMD_VOL_UP); } });
         cMu.addView(UiKit.hint(this, "音乐只从手机或车载蓝牙发声，副屏喇叭不外放歌曲（避免小喇叭音质差）。副屏只同步显示封面/歌名/歌手/歌词/进度并遥控：三个圆钮上一首/播放暂停/下一首，左右滑封面切歌，点封面播放暂停，点歌名/歌手反向拉起手机播放器；音量 +/- 与底部音量条直接调「手机媒体音量」，副屏弹出中央毛玻璃音量表盘。歌词来自媒体会话或通知栏歌词行（QQ音乐/网易云可在设置里开启「通知栏歌词」）。"));
+
+        // AI 任务提醒自检（与 StopWatch 基座一致的 UiKit.card + mkBtn + weightLp，不自定义异色容器）
+        LinearLayout cAiMon = UiKit.card(this, root, "AI 任务提醒 · 状态自检", 7);
+        aiDiagTv = new TextView(this);
+        aiDiagTv.setTextSize(12.5f);
+        aiDiagTv.setTextColor(UiKit.TEXT_MID);
+        aiDiagTv.setTypeface(UiKit.font(false));
+        aiDiagTv.setLineSpacing(0, 1.25f);
+        cAiMon.addView(aiDiagTv);
+        LinearLayout aiDiagRow = new LinearLayout(this);
+        aiDiagRow.setGravity(Gravity.CENTER_VERTICAL);
+        Button bAiTestNotif = mkBtn("发送测试通知", UiKit.ACCENT, 14);
+        Button bAiNotifSet = mkBtn("通知权限设置", UiKit.GLASS, 14);
+        aiDiagRow.addView(bAiTestNotif, weightLp());
+        aiDiagRow.addView(bAiNotifSet, weightLp());
+        cAiMon.addView(aiDiagRow);
+        bAiTestNotif.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                String res = BridgeService.testAiNotificationNow(MainActivity.this);
+                toast("测试通知结果：" + res);
+            }
+        });
+        bAiNotifSet.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                try {
+                    if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                        requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 43);
+                    }
+                } catch (Throwable ignored) {}
+                try {
+                    Intent si = new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+                    si.putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName());
+                    startActivity(si);
+                } catch (Throwable ignored) {}
+            }
+        });
 
         // ⑦ 实时运行状态
         LinearLayout cSt = UiKit.card(this, root, "实时运行状态", 7);
@@ -1709,6 +1749,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        try { BridgeService.startAiAlertLoopStatic(getApplicationContext()); } catch (Throwable ignored) {}
         try { if (sdkMapView != null) sdkMapView.onResume(); } catch (Throwable ignored) {}
         uiHandler.removeCallbacks(ticker);
         uiHandler.post(ticker);
@@ -1795,6 +1836,13 @@ public class MainActivity extends Activity {
     private void pushCfgImmediate() {
         uiHandler.removeCallbacks(cfgPushDebounced);
         sendServiceAction(BridgeService.ACTION_PUSH_CFG, null, false);
+    }
+
+    private void updateAiDiagView() {
+        if (aiDiagTv == null) return;
+        String st;
+        try { st = android.text.format.DateFormat.format("HH:mm:ss", new java.util.Date()).toString(); } catch (Throwable t) { st = ""; }
+        aiDiagTv.setText("更新于 " + st + "：" + BridgeService.aiAlertDiag + "\n若手机收不到提醒，先点下方「通知权限设置」开启通知；或点「发送测试通知」自检系统弹窗。");
     }
 
     private void updateAiAlertCard() {
