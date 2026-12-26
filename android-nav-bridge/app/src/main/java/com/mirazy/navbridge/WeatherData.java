@@ -28,6 +28,8 @@ public class WeatherData {
     public int[] hProb = new int[5];
     public int alertLvl = 0;      // 0 无官方预警 1蓝 2黄 3橙 4红
     public String cond = "--";
+    public String loc = "";
+    public String lmk = "";
     public String alertTitle = "";
     public String alertText = "";
     public String source = "Open-Meteo";
@@ -75,6 +77,8 @@ public class WeatherData {
             }
             o.put("al", alertLvl);
             o.put("cond", cond == null ? "" : cond);
+            o.put("loc", loc == null ? "" : loc);
+            o.put("lmk", lmk == null ? "" : lmk);
             o.put("at", alertTitle == null ? "" : alertTitle);
             o.put("ax", alertText == null ? "" : alertText);
         } catch (Throwable ignored) {}

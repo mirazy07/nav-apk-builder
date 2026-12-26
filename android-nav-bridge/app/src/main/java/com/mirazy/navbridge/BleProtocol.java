@@ -229,9 +229,9 @@ public class BleProtocol {
         System.arraycopy(b, 0, dst, off, n);
     }
 
-    /** Weather payload：固定 322 字节（与固件 nav_panel_ble_weather 一一对应） */
+    /** Weather payload：前 322 字节与旧版完全一致；偏移 322 起附加 loc[32] 与 lmk[36]（共 390 字节） */
     public static byte[] packWeather(WeatherData d) {
-        byte[] p = new byte[322];
+        byte[] p = new byte[390];
         int flags = (d.valid ? 1 : 0) | ((d.icon == 0 || d.icon == 2) ? 2 : 0);
         putU16(p, 0, (flags << 8) | 1);
         putU16(p, 2, d.icon);
@@ -260,6 +260,8 @@ public class BleProtocol {
         writeFixedStr(p, 62, 16, d.cond);
         writeFixedStr(p, 78, 64, d.alertTitle);
         writeFixedStr(p, 142, 180, d.alertText);
+        writeFixedStr(p, 322, 32, d.loc);
+        writeFixedStr(p, 354, 36, d.lmk);
         return p;
     }
 

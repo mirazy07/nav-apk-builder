@@ -44,6 +44,13 @@ public class WeatherBridge {
         }
         WeatherData d = latest;
         if (!d.valid) return;
+        if ((d.loc == null || d.loc.length() == 0) && ctx != null) {
+            try {
+                SharedPreferences sp = ctx.getSharedPreferences("navbridge", Context.MODE_PRIVATE);
+                d.loc = sp.getString("w_loc", "");
+                d.lmk = sp.getString("w_lmk", "");
+            } catch (Throwable ignored) {}
+        }
         if (transportBle) {
             if (now - lastBlePushMs > 30 * 1000L) {
                 lastBlePushMs = now;
@@ -75,7 +82,8 @@ public class WeatherBridge {
                     String tc = String.format(Locale.US, "%.1f", d.tempC10 / 10.0);
                     NavStore.weatherSummary = d.cond + " " + tc + "°C · " + WeatherData.windDirText(d.windDirDeg)
                             + d.windLevel + "级 · 湿度" + d.humidity + "% · AQI " + (d.aqi < 0 ? "--" : String.valueOf(d.aqi))
-                            + " · 未来5小时已就绪 [" + d.source + "]";
+                            + " · 未来5小时已就绪 [" + d.source + "]"
+                            + (d.loc != null && d.loc.length() > 0 ? " · 位置:" + d.loc + (d.lmk != null && d.lmk.length() > 0 ? "·" + d.lmk : "") : "");
                     lastError = "";
                 } catch (Throwable t) {
                     lastError = t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName();
@@ -211,6 +219,7 @@ public class WeatherBridge {
         if (!Double.isNaN(d.elev) && d.elev > -500 && !NavStore.hasAlt) {
             NavStore.alt = (float) d.elev;
         }
+        try { fillPlaceAndLandmark(sp, d, lat, lon); } catch (Throwable ignored) {}
         return d;
     }
 
@@ -282,6 +291,110 @@ public class WeatherBridge {
         } catch (Throwable ignored) {}
     }
 
+    private static String s_geoKey = "";
+    private static long s_geoAt = 0L;
+    private static String s_geoLoc = "";
+    private static String s_geoLmk = "";
+
+    private static String firstNonEmpty(JSONObject o, String... keys) {
+        if (o == null) return "";
+        for (String k : keys) {
+            String v = o.optString(k, "").trim();
+            if (v.length() > 0 && !"null".equals(v)) return v;
+        }
+        return "";
+    }
+
+    private static String capChars(String s, int maxChars) {
+        if (s == null) return "";
+        s = s.trim().replace("\n", " ").replace("\r", " ");
+        return s.length() > maxChars ? s.substring(0, maxChars) : s;
+    }
+
+    private static boolean looksLikeLandmark(String cat, String type, String name) {
+        if (name == null || name.length() < 2 || name.length() > 14) return false;
+        if (cat.equals("highway") || cat.equals("boundary") || cat.equals("landuse") || cat.equals("waterway")) return false;
+        if (type.equals("bench") || type.equals("waste_basket") || type.equals("toilets") || type.equals("parking") || type.equals("parking_entrance")) return false;
+        if (cat.equals("tourism") || cat.equals("historic") || cat.equals("leisure") || cat.equals("attraction")) return true;
+        if (cat.equals("place") && (type.equals("square") || type.equals("plaza") || type.equals("neighbourhood"))) return true;
+        if (cat.equals("amenity")) {
+            for (String ok : new String[]{"theatre", "cinema", "university", "college", "townhall", "stadium", "place_of_worship", "marketplace", "bus_station", "arts_centre", "planetarium", "exhibition_centre"}) {
+                if (type.equals(ok)) return true;
+            }
+        }
+        if (cat.equals("railway") && (type.equals("station") || type.equals("halt")) && name.length() <= 10) return true;
+        if (cat.equals("building") && !type.equals("apartments") && !type.equals("residential")) {
+            if (!name.matches(".*\\d+.*") && !name.endsWith("栋") && !name.endsWith("号楼") && !name.endsWith("座")) return true;
+        }
+        return false;
+    }
+
+    /** 逆地理编码：获取区县/片区地名 loc 与附近著名地标 lmk（WGS-84 坐标原生，无火星坐标偏移） */
+    private static void fillPlaceAndLandmark(SharedPreferences sp, WeatherData d, double lat, double lon) {
+        String gk = String.format(Locale.US, "%.2f,%.2f", lat, lon);
+        long now = System.currentTimeMillis();
+        String loc = "", lmk = "";
+        if (gk.equals(s_geoKey) && now - s_geoAt < 30 * 60 * 1000L && (s_geoLoc.length() > 0 || s_geoLmk.length() > 0)) {
+            d.loc = s_geoLoc; d.lmk = s_geoLmk;
+            return;
+        }
+
+        // 1) OpenStreetMap Nominatim（WGS-84，自带详细 address 与最近 POI 名称/类别）
+        try {
+            String u = String.format(Locale.US,
+                    "https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=%.5f&lon=%.5f&zoom=18&addressdetails=1&accept-language=zh-CN", lat, lon);
+            JSONObject j = new JSONObject(new String(httpGet(u, null, 3500, 4500), StandardCharsets.UTF_8));
+            JSONObject ad = j.optJSONObject("address");
+            loc = firstNonEmpty(ad, "city_district", "district", "suburb", "town", "village", "county", "city", "municipality");
+            String nm = j.optString("name", "").trim();
+            String cat = j.optString("category", "");
+            String type = j.optString("type", "");
+            if (looksLikeLandmark(cat, type, nm)) lmk = nm;
+        } catch (Throwable ignored) {}
+
+        // 2) BigDataCloud 免费客户端逆地理（补齐地名或地标候选，如珠江新城/猎德大桥等）
+        if (loc.length() == 0 || lmk.length() == 0) {
+            try {
+                String u = String.format(Locale.US,
+                        "https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=%.5f&longitude=%.5f&localityLanguage=zh", lat, lon);
+                JSONObject j = new JSONObject(new String(httpGet(u, null, 3500, 4500), StandardCharsets.UTF_8));
+                if (loc.length() == 0) loc = firstNonEmpty(j, "locality", "city", "principalSubdivision");
+                if (lmk.length() == 0) {
+                    JSONObject li = j.optJSONObject("localityInfo");
+                    JSONArray inf = li != null ? li.optJSONArray("informative") : null;
+                    String best = "";
+                    String kw = "塔|桥|公园|广场|山|湖|寺|庙|馆|中心|大厦|景区|地标|步行街|城楼|纪念碑";
+                    if (inf != null) {
+                        for (int i = 0; i < inf.length(); i++) {
+                            JSONObject it = inf.optJSONObject(i);
+                            if (it == null) continue;
+                            String nm = it.optString("name", "").trim();
+                            if (nm.length() < 2 || nm.length() > 14) continue;
+                            if (nm.equals(loc) || nm.equals(j.optString("city", "")) || nm.equals(j.optString("principalSubdivision", ""))) continue;
+                            if (nm.endsWith("区") || nm.endsWith("街道") || nm.endsWith("镇")) continue;
+                            if (nm.matches(".*(" + kw + ").*")) { best = nm; break; }
+                            if (best.length() == 0) best = nm;
+                        }
+                    }
+                    lmk = best;
+                }
+            } catch (Throwable ignored) {}
+        }
+
+        if (loc.length() == 0) loc = sp.getString("w_loc", "");
+        if (lmk.length() == 0) lmk = sp.getString("w_lmk", "");
+
+        loc = capChars(loc, 8);
+        lmk = capChars(lmk, 9);
+        d.loc = loc;
+        d.lmk = lmk;
+        s_geoKey = gk;
+        s_geoAt = now;
+        s_geoLoc = loc;
+        s_geoLmk = lmk;
+        try { sp.edit().putString("w_loc", loc).putString("w_lmk", lmk).apply(); } catch (Throwable ignored) {}
+    }
+
     private static JSONObject qwGet(String host, String path, String key) throws Exception {
         String base = "https://" + host + path;
         try {
@@ -296,11 +409,16 @@ public class WeatherBridge {
     }
 
     private static byte[] httpGet(String u, String qwKey) throws Exception {
+        return httpGet(u, qwKey, 5000, 6000);
+    }
+
+    private static byte[] httpGet(String u, String qwKey, int connMs, int readMs) throws Exception {
         HttpURLConnection c = null;
         try {
             c = (HttpURLConnection) new URL(u).openConnection(Proxy.NO_PROXY);
-            c.setConnectTimeout(5000);
-            c.setReadTimeout(6000);
+            c.setConnectTimeout(connMs);
+            c.setReadTimeout(readMs);
+            c.setRequestProperty("User-Agent", "NavBridgeAndroid/3.9 (weather reverse geocoding)");
             if (qwKey != null) c.setRequestProperty("X-QW-Api-Key", qwKey);
             InputStream in = c.getInputStream();
             ByteArrayOutputStream bos = new ByteArrayOutputStream();
