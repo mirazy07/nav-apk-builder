@@ -44,8 +44,6 @@ public class NavParser {
 
     private static final Pattern P_DIST_ANY = Pattern.compile(
             "(\\d+(?:\\.\\d+)?)\\s*(公里|千米|km|KM|Km|米|m|M)");
-    private static final Pattern P_DIST_ANY = Pattern.compile(
-            "(\\d+(?:\\.\\d+)?)\\s*(公里|千米|km|KM|Km|米|m|M)");
     private static final Pattern P_NAV_KEYWORD = Pattern.compile(
             "(\\d+\\s*(?:米|m|公里|km)[^0-9]{0,12}(?:左转|右转|掉头|靠左|靠右|直行|前方))|(" + TURN_WORDS + ")|前方\\s*\\d+|预计.{0,8}到达|剩余.{0,6}公里.*导航");
 
@@ -136,21 +134,6 @@ public class NavParser {
             else if (tags.contains("arrive") || tags.contains("finish")) { r.turn = "arrive"; r.turnKnown = true; }
         }
 
-        // 3.5) 高德状态栏/无障碍控件常见「转向图标标签 + 125米」分离布局：补提纯距离与图标转向
-        if (!r.distKnown) {
-            Matcher dm = P_DIST_ANY.matcher(clean);
-            if (dm.find()) {
-                r.dist = Math.min(99999, Math.max(0, toMeters(Double.parseDouble(dm.group(1)), dm.group(2))));
-                r.distKnown = true;
-            }
-        }
-        if (!r.turnKnown) {
-            String tags = tagText(rawNorm).toLowerCase();
-            if (tags.contains("uturn") || tags.contains("fanzhuan")) { r.turn = "uturn"; r.turnKnown = true; }
-            else if (tags.contains("left") || tags.contains("zuozhuan")) { r.turn = "left"; r.turnKnown = true; }
-            else if (tags.contains("right") || tags.contains("youzhuan")) { r.turn = "right"; r.turnKnown = true; }
-            else if (tags.contains("arrive") || tags.contains("finish")) { r.turn = "arrive"; r.turnKnown = true; }
-        }
         // 3.5) 高德状态栏/无障碍控件常见「转向图标标签 + 125米」分离布局：补提纯距离与图标转向
         if (!r.distKnown) {
             Matcher dm = P_DIST_ANY.matcher(clean);

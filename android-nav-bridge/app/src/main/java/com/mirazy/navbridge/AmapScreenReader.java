@@ -39,13 +39,6 @@ public class AmapScreenReader extends AccessibilityService {
         if (s != null) s.scanActiveWindow();
     }
 
-    /** 由 BridgeService 镜像循环主动调用，不依赖 AccessibilityEvent 触发 */
-    public static void scanNow() {
-        if (!NavStore.mirrorAmapEnabled) return;  // 仅高德镜像导航时扫描，避免空耗电
-        AmapScreenReader s = sInstance;
-        if (s != null) s.scanActiveWindow();
-    }
-
     public static boolean isEnabledInSettings(Context c) {
         String v = Settings.Secure.getString(c.getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
         return v != null && v.contains(c.getPackageName() + "/");
@@ -185,8 +178,6 @@ public class AmapScreenReader extends AccessibilityService {
             // 过滤掉无关的大段噪声（整段网页/歌词）或超长字符串
             if (t.length() > 120) t = t.substring(0, 120);
             if (d.length() > 80) d = d.substring(0, 80);
-            boolean navHint = (t.length() > 0 && t.length() <= 40 && t.matches(".*\\d+\\s*(米|m|公里|km).*"));
-            if (!navHint && t.length() > 40) t = "";
             boolean navHint = (t.length() > 0 && t.length() <= 40 && t.matches(".*\\d+\\s*(米|m|公里|km).*"));
             if (!navHint && t.length() > 40) t = "";
             boolean hasIdHint = id != null && (id.contains("turn") || id.contains("dist") || id.contains("navi")

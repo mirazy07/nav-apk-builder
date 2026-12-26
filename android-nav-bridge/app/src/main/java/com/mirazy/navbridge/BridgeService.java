@@ -555,42 +555,6 @@ public class BridgeService extends Service {
                 } catch (Throwable e) {
                     pushBoardStatus("未安装高德地图或拉起失败");
                 }
-            } else if ("PLAN".equals(head)) {
-                // 副屏「手机选路」：把手机拉到最前并聚焦目的地输入，全部路线选择在手机完成
-                pushBoardStatus("请在手机选择目的地与路线…");
-                try {
-                    android.content.Intent it = new android.content.Intent(this, MainActivity.class);
-                    it.putExtra("open_plan", true);
-                    it.addFlags(android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP
-                            | android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
-                    startActivity(it);
-                } catch (Throwable ignored) {}
-            } else if ("AMAP".equals(head)) {
-                // 借鉴 esp32_Navigation AmapShare/RoutePlanActivity：反推高德 App 导航并开启同步镜像
-                double dLat = NavStore.candDestLatGcj != 0 ? NavStore.candDestLatGcj : lastDestLatGcj;
-                double dLon = NavStore.candDestLonGcj != 0 ? NavStore.candDestLonGcj : lastDestLonGcj;
-                String dn = NavStore.candDestName.length() > 0 ? NavStore.candDestName : lastDestName;
-                if (dn.length() == 0) dn = "目的地";
-                String uri;
-                if (dLat != 0 && dLon != 0) {
-                    uri = "androidamap://navi?sourceApplication=com.mirazy.navbridge&poiname="
-                            + encodeUrl(dn) + "&lat=" + dLat + "&lon=" + dLon + "&dev=1&style=2";
-                } else {
-                    uri = "androidamap://navi?sourceApplication=com.mirazy.navbridge&keyword="
-                            + encodeUrl(dn) + "&dev=1&style=2";
-                }
-                try {
-                    android.content.Intent it = new android.content.Intent(android.content.Intent.ACTION_VIEW,
-                            android.net.Uri.parse(uri));
-                    it.setPackage("com.autonavi.minimap");
-                    it.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
-                    startActivity(it);
-                    NavStore.mirrorAmapEnabled = true;
-                    getSharedPreferences("navbridge", MODE_PRIVATE).edit().putBoolean("mirror_amap", true).apply();
-                    pushBoardStatus("已拉起高德地图，同步已开启");
-                } catch (Throwable e) {
-                    pushBoardStatus("未安装高德地图或拉起失败");
-                }
             } else if ("HELLO".equals(head)) {
                 if (NavStore.candidates != null && !NavStore.candidates.isEmpty()) {
                     pushCandidatesToBoard();
