@@ -93,6 +93,8 @@ public class MainActivity extends Activity {
     private Canvas badgeCanvas = null;
     private ImageView badgePreviewIv = null;
     private TextView badgeZoomLbl = null, badgeInfo = null, badgeUploadBtn = null;
+    private TextView badgeFileName = null;
+    private Bitmap badgeRoundBmp = null;
     private final Button[] badgeSlotBtns = new Button[6];
     private final Button[] badgeBgBtns = new Button[8];
     private int badgeSlot = 1;       // 1..6
@@ -2551,7 +2553,22 @@ public class MainActivity extends Activity {
         LinearLayout cBadge = UiKit.card(this, root1, "电子徽章（手机选图上传到副屏 6 槽位）", 1);
         cBadge.addView(UiKit.hint(this, "流程：选槽位 1~6 → 从相册选图 → 调缩放或直接拖动图片调位置、选背景色 → 点「上传」。APP 会把当前预览按 480×480 高清 JPEG 发给副屏，所见即所得。插 TF 卡自动存卡断电不丢；未插 TF 卡仅存在内存里、断电清空。上传/控制需手机与副屏连同一 Wi-Fi。"));
 
-        SettingWidgets.subhead(cBadge, "目标槽位（数字旁 * 表示副屏该槽已有图）");
+        // StopWatch 电子徽章风格：圆形大预览居顶，所见即所得
+        LinearLayout ivWrap = new LinearLayout(this);
+        ivWrap.setGravity(Gravity.CENTER_HORIZONTAL);
+        badgePreviewIv = new ImageView(this);
+        badgePreviewIv.setLayoutParams(new LinearLayout.LayoutParams(dp(260), dp(260)));
+        android.graphics.drawable.GradientDrawable bdShape = new android.graphics.drawable.GradientDrawable();
+        bdShape.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        bdShape.setColor(Color.TRANSPARENT);
+        bdShape.setStroke(dp(2), UiKit.BORDER);
+        badgePreviewIv.setBackground(bdShape);
+        badgePreviewIv.setScaleType(ImageView.ScaleType.FIT_XY);
+        ivWrap.addView(badgePreviewIv);
+        cBadge.addView(ivWrap, fullLp());
+        cBadge.addView(UiKit.hint(this, "在圆形预览图上按住拖动即可微调人物/主体位置；Zoom 与背景色实时烘进 480×480 高清图，副屏 320×320 全屏 1:1 显示。"));
+
+        SettingWidgets.subhead(cBadge, "Upload To Selected Slot · 目标槽位（* 表示副屏该槽已有图）");
         LinearLayout slotRow = new LinearLayout(this);
         for (int i = 0; i < 6; i++) {
             final int sIdx = i + 1;
@@ -2563,16 +2580,6 @@ public class MainActivity extends Activity {
             });
         }
         cBadge.addView(slotRow, rowLp());
-
-        LinearLayout ivWrap = new LinearLayout(this);
-        ivWrap.setGravity(Gravity.CENTER_HORIZONTAL);
-        badgePreviewIv = new ImageView(this);
-        badgePreviewIv.setLayoutParams(new LinearLayout.LayoutParams(dp(224), dp(224)));
-        badgePreviewIv.setBackground(UiKit.shapeStroke(Color.WHITE, UiKit.BORDER, dp(6), 2));
-        badgePreviewIv.setScaleType(ImageView.ScaleType.FIT_XY);
-        ivWrap.addView(badgePreviewIv);
-        cBadge.addView(ivWrap, fullLp());
-        cBadge.addView(UiKit.hint(this, "小技巧：在预览图上按住拖动即可微调人物/主体位置（上方白框范围即副屏实显区域）。"));
 
         LinearLayout zRow = new LinearLayout(this);
         zRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -2644,11 +2651,12 @@ public class MainActivity extends Activity {
         }
 
         LinearLayout pickRow = new LinearLayout(this);
-        Button bPick = mkBtn("从相册选图", UiKit.ACCENT, 14);
-        Button bReset = mkBtn("复位缩放与位置", UiKit.GLASS, 13);
+        Button bPick = mkBtn("选择文件", UiKit.ACCENT, 14);
+        Button bReset = mkBtn("复位", UiKit.GLASS, 13);
         pickRow.addView(bPick, weightLp());
         pickRow.addView(bReset, weightLp());
         cBadge.addView(pickRow, rowLp());
+        badgeFileName = swInfo(cBadge, "选择文件 · 尚未选择图片", UiKit.TEXT_MID);
         bPick.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 try {
@@ -2669,7 +2677,7 @@ public class MainActivity extends Activity {
             }
         });
 
-        badgeUploadBtn = mkBtn("上传到槽位 1 并打开副屏徽章页", UiKit.GREEN, 14);
+        badgeUploadBtn = mkBtn("Upload To Selected Slot · 槽位 1", UiKit.GREEN, 14);
         badgeUploadBtn.setLayoutParams(fullLp());
         cBadge.addView(badgeUploadBtn);
         badgeUploadBtn.setOnClickListener(new View.OnClickListener() {
@@ -2677,13 +2685,18 @@ public class MainActivity extends Activity {
         });
 
         LinearLayout opRow1 = new LinearLayout(this);
-        Button bShowSlot = mkBtn("副屏切到本槽", UiKit.GLASS, 12);
-        Button bOpenBadge = mkBtn("打开徽章页", UiKit.GLASS, 12);
-        Button bSlide = mkBtn("轮播开/关", UiKit.GLASS, 12);
+        Button bShowSlot = mkBtn("切到本槽", UiKit.GLASS, 11);
+        Button bOpenBadge = mkBtn("打开徽章页", UiKit.GLASS, 11);
+        Button bSlide = mkBtn("轮播开/关", UiKit.GLASS, 11);
+        Button bDone = mkBtn("Done", UiKit.ACCENT, 12);
         opRow1.addView(bShowSlot, weightLp());
         opRow1.addView(bOpenBadge, weightLp());
         opRow1.addView(bSlide, weightLp());
+        opRow1.addView(bDone, weightLp());
         cBadge.addView(opRow1, rowLp());
+        bDone.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { doBoardGet("/api/badge?op=open&slot=" + badgeSlot, "徽章已上屏（滑动切换 / 轮播保持开启）"); refreshBadgeStatusSoon(); }
+        });
         bShowSlot.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { doBoardGet("/api/badge?op=slot&slot=" + badgeSlot + "&open=1", "副屏已切到徽章槽位 " + badgeSlot); refreshBadgeStatusSoon(); }
         });
@@ -2751,7 +2764,7 @@ public class MainActivity extends Activity {
             boolean has = (badgeMask & (1 << i)) != 0;
             recolorButton(b, (i + 1) + (has ? "*" : ""), sel ? UiKit.ACCENT : (has ? UiKit.GREEN : UiKit.GLASS));
         }
-        if (badgeUploadBtn != null) badgeUploadBtn.setText("上传到槽位 " + badgeSlot + " 并打开副屏徽章页");
+        if (badgeUploadBtn != null) badgeUploadBtn.setText("Upload To Selected Slot · 槽位 " + badgeSlot);
     }
 
     private Bitmap drawBadgeToBitmap() {
@@ -2783,7 +2796,18 @@ public class MainActivity extends Activity {
     private void renderBadgePreview() {
         if (badgePreviewIv == null) return;
         Bitmap b = drawBadgeToBitmap();
-        badgePreviewIv.setImageBitmap(b);
+        if (badgeRoundBmp == null || badgeRoundBmp.getWidth() != 480) {
+            badgeRoundBmp = Bitmap.createBitmap(480, 480, Bitmap.Config.ARGB_8888);
+        }
+        Canvas rc = new Canvas(badgeRoundBmp);
+        rc.drawColor(Color.TRANSPARENT, android.graphics.PorterDuff.Mode.CLEAR);
+        android.graphics.Paint mp = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        mp.setColor(Color.WHITE);
+        rc.drawCircle(240f, 240f, 238f, mp);
+        mp.setXfermode(new android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.SRC_IN));
+        rc.drawBitmap(b, 0f, 0f, mp);
+        mp.setXfermode(null);
+        badgePreviewIv.setImageBitmap(badgeRoundBmp);
     }
 
     @Override
@@ -2815,6 +2839,9 @@ public class MainActivity extends Activity {
                         @Override public void run() {
                             badgeSrcBitmap = bmp;
                             badgeZoomPct = 100; badgePanX = 0f; badgePanY = 0f;
+                            String nm = uri.getLastPathSegment();
+                            if (nm == null || nm.length() > 40) nm = "已选图片";
+                            if (badgeFileName != null) badgeFileName.setText("选择文件  " + nm + "  (" + bmp.getWidth() + "x" + bmp.getHeight() + ")");
                             if (badgeZoomLbl != null) badgeZoomLbl.setText("缩放 100%（背景色会填充留白）");
                             renderBadgePreview();
                             toast("已载入图片（" + bmp.getWidth() + "x" + bmp.getHeight() + "），可拖动调位置后上传");
@@ -2835,13 +2862,13 @@ public class MainActivity extends Activity {
         final int slot = badgeSlot;
         Bitmap flat = drawBadgeToBitmap();
         final byte[][] holder = new byte[1][];
-        int[] quals = {88, 78, 66};
+        int[] quals = {98, 92, 84, 74};
         for (int q : quals) {
             ByteArrayOutputStream bos = new ByteArrayOutputStream();
             flat.compress(Bitmap.CompressFormat.JPEG, q, bos);
             byte[] arr = bos.toByteArray();
             holder[0] = arr;
-            if (arr.length <= 200000) break;
+            if (arr.length <= 260000) break;
         }
         final byte[] jpg = holder[0];
         badgeUploading = true;
