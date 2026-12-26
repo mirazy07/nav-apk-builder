@@ -69,12 +69,16 @@ public class MainActivity extends Activity {
 
     private String mode = "car";
     private LinearLayout root0, root1, root2, cDev;
+    private LinearLayout aiAlertCard;
+    private TextView aiAlertTitle, aiAlertBody;
+    private long aiAlertDismissedSeq = 0L;
+    private long aiAlertBuiltSeq = -1L;
     private ScrollView sv0, sv1, sv2;
     private View[] tabPills = new View[3];
     private TextView[] tabLabels = new TextView[3];
     private SettingWidgets.TabIconView[] tabIcons = new SettingWidgets.TabIconView[3];
     private int currentTab = 0;
-    private View[] themeCards = new View[8];
+    private View[] themeCards = new View[12];
     private TextView briValueLbl;
     private SeekBar briSeek;
     private final Runnable cfgPushDebounced = new Runnable() {
@@ -208,6 +212,46 @@ public class MainActivity extends Activity {
         hblp.leftMargin = dp(2); hblp.rightMargin = dp(4); hblp.bottomMargin = dp(4);
         headerBox.setLayoutParams(hblp);
         root.addView(headerBox);
+
+        // AI 任务提醒反推卡片：副屏收到待确认/完成时，APP 首页同步显示橙色/绿色醒目卡
+        aiAlertCard = new LinearLayout(this);
+        aiAlertCard.setOrientation(LinearLayout.VERTICAL);
+        aiAlertCard.setPadding(dp(14), dp(11), dp(14), dp(11));
+        aiAlertCard.setVisibility(View.GONE);
+        LinearLayout.LayoutParams acLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        acLp.leftMargin = dp(2); acLp.rightMargin = dp(4); acLp.topMargin = dp(4); acLp.bottomMargin = dp(8);
+        aiAlertCard.setLayoutParams(acLp);
+        aiAlertTitle = new TextView(this);
+        aiAlertTitle.setTextSize(16.5f);
+        aiAlertTitle.setTypeface(UiKit.font(true));
+        aiAlertCard.addView(aiAlertTitle);
+        aiAlertBody = new TextView(this);
+        aiAlertBody.setTextSize(13.5f);
+        aiAlertBody.setTextColor(Color.rgb(40, 44, 52));
+        aiAlertBody.setPadding(0, dp(5), 0, dp(4));
+        aiAlertCard.addView(aiAlertBody);
+        LinearLayout acRow = new LinearLayout(this);
+        acRow.setGravity(Gravity.END);
+        Button bAcOk = mkBtn("知道了", Color.rgb(80, 90, 105), 12);
+        acRow.addView(bAcOk, new LinearLayout.LayoutParams(dp(104), ViewGroup.LayoutParams.WRAP_CONTENT));
+        aiAlertCard.addView(acRow);
+        bAcOk.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                aiAlertDismissedSeq = BridgeService.aiAlertCardSeq;
+                aiAlertCard.setVisibility(View.GONE);
+                try {
+                    android.app.NotificationManager nmgr = (android.app.NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                    if (nmgr != null) { nmgr.cancel(4101); nmgr.cancel(4102); }
+                } catch (Throwable ignored) {}
+            }
+        });
+        root.addView(aiAlertCard);
+        uiHandler.postDelayed(new Runnable() {
+            @Override public void run() {
+                try { updateAiAlertCard(); } catch (Throwable ignored) {}
+                if (!isFinishing()) uiHandler.postDelayed(this, 850L);
+            }
+        }, 1200L);
         UiKit.MarioHeaderView headerArt = new UiKit.MarioHeaderView(this);
         headerBox.addView(headerArt, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
@@ -475,6 +519,12 @@ public class MainActivity extends Activity {
         Button bAmapApp = mkBtn("一键用高德 App 导航（拉起高德并同步副屏）", Color.rgb(22, 132, 232), 15);
         bAmapApp.setLayoutParams(fullLp());
         c3.addView(bAmapApp);
+        Button bAmapPlan = mkBtn("高德路线预览（带起终点/模式反推到高德选路）", Color.rgb(34, 156, 128), 14);
+        bAmapPlan.setLayoutParams(fullLp());
+        c3.addView(bAmapPlan);
+        bAmapPlan.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { launchAmapInternal(true); }
+        });
         bAmapApp.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { launchAmapAppDirect(); }
         });
@@ -779,8 +829,13 @@ public class MainActivity extends Activity {
 
     /** 一键通过高德地图 App 导航：优先候选目的地精确坐标，其次选中路线终点，再次关键词拉起；自动开启副屏镜像同步 */
     private void launchAmapAppDirect() {
+        launchAmapInternal(false);
+    }
+
+    private void launchAmapInternal(boolean routePreview) {
         try {
             double lat = NavStore.candDestLatGcj, lon = NavStore.candDestLonGcj;
+            boolean isGcj = true;
             String name = destInput != null ? destInput.getText().toString().trim() : "";
             if (name.length() == 0 && selectedPoiText != null) name = selectedPoiText.getText().toString().trim();
             if (lat == 0 || lon == 0) {
@@ -792,32 +847,69 @@ public class MainActivity extends Activity {
                     if (rp != null && rp.lats != null && rp.lons != null
                             && rp.lats.length > 0 && rp.lons.length > 0
                             && rp.lats.length == rp.lons.length) {
+                        // 候选路线折线内部统一为 WGS-84（见 AmapSdkEngine），先转 GCJ 再传 dev=0
                         lat = rp.lats[rp.lats.length - 1];
                         lon = rp.lons[rp.lons.length - 1];
+                        isGcj = false;
                         if ((name.length() == 0) && rp.name != null) name = rp.name;
                     }
                 }
             }
-            String encName = java.net.URLEncoder.encode(name.length() > 0 ? name : "目的地", "UTF-8");
-            String uri;
-            if (lat != 0 && lon != 0) {
-                uri = "androidamap://navi?sourceApplication=com.mirazy.navbridge&poiname="
-                        + encName + "&lat=" + lat + "&lon=" + lon + "&dev=1&style=2";
-            } else if (name.length() > 0) {
-                uri = "androidamap://navi?sourceApplication=com.mirazy.navbridge&keyword="
-                        + encName + "&dev=1&style=2";
-            } else {
-                toast("请先输入或搜索选择目的地，再点一键高德导航");
-                if (destInput != null) destInput.requestFocus();
-                return;
+            if (!isGcj) {
+                double[] g = ChinaCoord.wgsToGcj(lon, lat);
+                lon = g[0]; lat = g[1];
             }
-            android.content.Intent it = new android.content.Intent(android.content.Intent.ACTION_VIEW,
-                    android.net.Uri.parse(uri));
-            it.setPackage("com.autonavi.minimap");
-            it.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(it);
+            String encName = java.net.URLEncoder.encode(name.length() > 0 ? name : "目的地", "UTF-8");
+            String uri = null;
+            if (routePreview) {
+                // amapuri://route/plan：在高德内展示起终点候选路线（用户可在高德大屏里再切换方案后一键开始）
+                StringBuilder sb = new StringBuilder("amapuri://route/plan/?sourceApplication=com.mirazy.navbridge&dev=0");
+                int t = "walk".equals(mode) ? 2 : ("bike".equals(mode) ? 3 : 0);
+                sb.append("&t=").append(t);
+                if (NavStore.hasGps && NavStore.lat != 0) {
+                    double[] sg = ChinaCoord.wgsToGcj(NavStore.lon, NavStore.lat);
+                    sb.append("&slat=").append(sg[1]).append("&slon=").append(sg[0]).append("&sname=").append(java.net.URLEncoder.encode("我的位置", "UTF-8"));
+                }
+                if (lat != 0 && lon != 0) {
+                    sb.append("&dlat=").append(lat).append("&dlon=").append(lon).append("&dname=").append(encName);
+                } else if (name.length() > 0) {
+                    sb.append("&dname=").append(encName);
+                } else {
+                    toast("请先选择目的地"); return;
+                }
+                uri = sb.toString();
+            } else {
+                // androidamap://navi 直接开导航；坐标统一为 GCJ-02 并传 dev=0（不再重复偏移导致偏几百米）
+                if (lat != 0 && lon != 0) {
+                    uri = "androidamap://navi?sourceApplication=com.mirazy.navbridge&poiname="
+                            + encName + "&lat=" + lat + "&lon=" + lon + "&dev=0&style=2";
+                } else if (name.length() > 0) {
+                    uri = "androidamap://navi?sourceApplication=com.mirazy.navbridge&keyword="
+                            + encName + "&dev=0&style=2";
+                } else {
+                    toast("请先输入或搜索选择目的地，再点一键高德导航");
+                    if (destInput != null) destInput.requestFocus();
+                    return;
+                }
+            }
+            try {
+                android.content.Intent it = new android.content.Intent(android.content.Intent.ACTION_VIEW,
+                        android.net.Uri.parse(uri));
+                it.setPackage("com.autonavi.minimap");
+                it.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(it);
+            } catch (android.content.ActivityNotFoundException nf) {
+                // 部分高德版本不响应 navi 时自动降级路线规划页
+                String fb = (lat != 0 && lon != 0)
+                        ? "amapuri://route/plan/?sourceApplication=com.mirazy.navbridge&dev=0&dlat=" + lat + "&dlon=" + lon + "&dname=" + encName + "&t=0"
+                        : uri;
+                android.content.Intent it2 = new android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(fb));
+                it2.setPackage("com.autonavi.minimap");
+                it2.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(it2);
+            }
             if (!NavStore.mirrorAmapEnabled) setMirrorAmap(true);
-            toast("已拉起高德导航并开启副屏镜像同步");
+            toast(routePreview ? "已在高德打开路线预览，选好路线开始后会自动同步副屏" : "已拉起高德导航并开启副屏镜像同步");
         } catch (Throwable e) {
             toast("拉起高德失败：请确认手机已安装高德地图（" + e.getClass().getSimpleName() + "）");
         }
@@ -1689,13 +1781,39 @@ public class MainActivity extends Activity {
         sendServiceAction(BridgeService.ACTION_PUSH_CFG, null, false);
     }
 
+    private void updateAiAlertCard() {
+        if (aiAlertCard == null) return;
+        int st = BridgeService.aiAlertState;
+        long seq = BridgeService.aiAlertCardSeq;
+        long now = System.currentTimeMillis();
+        boolean show = (st == 1 || st == 3) && seq > 0L && seq != aiAlertDismissedSeq;
+        if (show && st == 3 && now - seq > 90_000L) show = false;
+        if (!show) { aiAlertCard.setVisibility(View.GONE); return; }
+        if (aiAlertBuiltSeq != seq) {
+            aiAlertBuiltSeq = seq;
+            if (st == 1) {
+                aiAlertCard.setBackground(UiKit.shapeStroke(Color.rgb(255, 244, 222), Color.rgb(240, 126, 6), dp(14), 3));
+                aiAlertTitle.setTextColor(Color.rgb(196, 82, 0));
+                aiAlertTitle.setText("● AI 任务需要你来确认");
+            } else {
+                aiAlertCard.setBackground(UiKit.shapeStroke(Color.rgb(228, 249, 235), Color.rgb(26, 176, 86), dp(14), 3));
+                aiAlertTitle.setTextColor(Color.rgb(16, 128, 58));
+                aiAlertTitle.setText("● AI 任务已完成");
+            }
+        }
+        String nm = BridgeService.aiAlertName.length() > 0 ? BridgeService.aiAlertName : "当前任务";
+        String md = BridgeService.aiAlertModel.length() > 0 ? BridgeService.aiAlertModel : "WorkBuddy";
+        aiAlertBody.setText(nm + "\n模型：" + md + "    进度：" + BridgeService.aiAlertPct + "%");
+        aiAlertCard.setVisibility(View.VISIBLE);
+    }
+
     private static String fmtDur(long ms) {
         long s = ms / 1000L;
         return String.format(java.util.Locale.US, "%02d:%02d", s / 60, s % 60);
     }
 
-    // 与固件 kMapPresets 完全一致的 8 套主题参数
-    private static final String[] THEME_NAMES = {"极简夜", "罪恶都市", "VICE日", "GTA暗夜", "霓虹夜", "极简日", "蓝图", "雷达夜"};
+    // 与固件 kMapPresets 完全一致的 12 套主题参数
+    private static final String[] THEME_NAMES = {"极简夜", "罪恶都市", "VICE日", "GTA暗夜", "霓虹夜", "极简日", "蓝图", "雷达夜", "黑白极简", "洛圣都", "赛博脉冲", "高德经典"};
     private static final int[][] THEME_COLORS = {
         {0xFF101418, 0xFF181C29, 0xFF182431, 0xFF0865FF, 0xFF39455A},
         {0xFF211839, 0xFF104139, 0xFF08455A, 0xFFF749C6, 0xFF634D8C},
@@ -1704,7 +1822,11 @@ public class MainActivity extends Activity {
         {0xFF000408, 0xFF002018, 0xFF180839, 0xFFFF00AD, 0xFF0096B5},
         {0xFFF7FBFF, 0xFFE7EFF7, 0xFFDEE7F7, 0xFF0865FF, 0xFFC6CFDE},
         {0xFF001839, 0xFF10305A, 0xFF184984, 0xFFFFD339, 0xFFADC7EF},
-        {0xFF001808, 0xFF003018, 0xFF001021, 0xFF52FF84, 0xFF086931}
+        {0xFF001808, 0xFF003018, 0xFF001021, 0xFF52FF84, 0xFF086931},
+        {0xFFE6E5E2, 0xFFB8D4C8, 0xFFA6C8EA, 0xFFE65AB8, 0xFF1B1C1E},
+        {0xFF252628, 0xFF3F5149, 0xFF42535E, 0xFFA45CFF, 0xFF9EA2A8},
+        {0xFF0D101A, 0xFF102D2E, 0xFF101D37, 0xFFFF3D9A, 0xFF2D6E70},
+        {0xFFDCE3ED, 0xFFBEE8B8, 0xFFA8D8F0, 0xFF1A66FF, 0xFFC2CAD8}
     };
 
     private class ThemeSwatchView extends View {
@@ -1715,32 +1837,76 @@ public class MainActivity extends Activity {
             super.onDraw(c);
             float w = getWidth(), h = getHeight();
             int[] cc = THEME_COLORS[themeIdx];
+            boolean darkBg = ((cc[0] >> 16 & 255) + (cc[0] >> 8 & 255) + (cc[0] & 255)) < 360;
             paint.setStyle(android.graphics.Paint.Style.FILL);
             paint.setColor(cc[0]); c.drawRect(0, 0, w, h, paint);
-            // 公园绿地多边形 + 水系河道 + 道路 + 发光主路线
+            // 水系河道与公园
+            paint.setColor(cc[2]); paint.setAlpha(220);
+            c.drawCircle(w * 0.86f, h * 0.82f, w * 0.22f, paint);
+            paint.setAlpha(255);
             paint.setColor(cc[1]);
-            c.drawCircle(w * 0.22f, h * 0.28f, w * 0.2f, paint);
-            c.drawCircle(w * 0.84f, h * 0.72f, w * 0.24f, paint);
-            paint.setColor(cc[4]);
-            paint.setStrokeWidth(h * 0.07f);
-            c.drawLine(0, h * 0.78f, w, h * 0.22f, paint);
-            paint.setColor(cc[2]);
-            paint.setStrokeWidth(h * 0.13f);
-            c.drawLine(w * 0.6f, 0, w * 0.35f, h, paint);
-            // 主路线折线
-            android.graphics.Path path = new android.graphics.Path();
-            path.moveTo(w * 0.12f, h * 0.9f);
-            path.lineTo(w * 0.42f, h * 0.62f);
-            path.lineTo(w * 0.58f, h * 0.28f);
-            path.lineTo(w * 0.88f, h * 0.12f);
-            paint.setColor(cc[3]);
+            c.drawCircle(w * 0.18f, h * 0.24f, w * 0.18f, paint);
+            // 微缩 3D 楼块（顶面亮色 + 侧面暗色）
+            float[][] blds = {{0.24f, 0.58f, 0.11f}, {0.66f, 0.44f, 0.12f}, {0.52f, 0.78f, 0.10f}};
+            for (float[] b : blds) {
+                float bx = w * b[0], by = h * b[1], r = w * b[2];
+                paint.setColor(darkBg ? blendHex(cc[4], 0xFFFFFFFF, 45) : blendHex(cc[4], 0xFF888888, 55));
+                c.drawRect(bx - r, by - r * 0.6f, bx + r, by + r * 0.7f, paint);
+                paint.setColor(darkBg ? blendHex(cc[4], 0xFFFFFFFF, 110) : 0xFFFFFFFF);
+                c.drawRect(bx - r, by - r * 1.05f, bx + r, by - r * 0.1f, paint);
+            }
+            // 道路（路肩 + 路芯）
             paint.setStyle(android.graphics.Paint.Style.STROKE);
-            paint.setStrokeWidth(h * 0.09f);
             paint.setStrokeCap(android.graphics.Paint.Cap.ROUND);
-            paint.setStrokeJoin(android.graphics.Paint.Join.ROUND);
+            paint.setColor(darkBg ? 0xFF0B0F16 : 0xFFB8C0CC);
+            paint.setStrokeWidth(h * 0.11f);
+            c.drawLine(0, h * 0.78f, w, h * 0.22f, paint);
+            c.drawLine(w * 0.62f, 0, w * 0.38f, h, paint);
+            paint.setColor(cc[4]);
+            paint.setStrokeWidth(h * 0.075f);
+            c.drawLine(0, h * 0.78f, w, h * 0.22f, paint);
+            c.drawLine(w * 0.62f, 0, w * 0.38f, h, paint);
+            // 主路线：外描边 + 主题色内芯 + 流光白点
+            android.graphics.Path path = new android.graphics.Path();
+            path.moveTo(w * 0.14f, h * 0.92f);
+            path.lineTo(w * 0.40f, h * 0.62f);
+            path.lineTo(w * 0.58f, h * 0.32f);
+            path.lineTo(w * 0.88f, h * 0.14f);
+            paint.setStrokeWidth(h * 0.11f);
+            paint.setColor(darkBg ? 0xFF090D14 : 0xFF3A2C40);
+            c.drawPath(path, paint);
+            paint.setStrokeWidth(h * 0.075f);
+            paint.setColor(cc[3]);
             c.drawPath(path, paint);
             paint.setStyle(android.graphics.Paint.Style.FILL);
-            c.drawCircle(w * 0.42f, h * 0.62f, h * 0.085f, paint);
+            paint.setColor(0xFFFFFFFF);
+            c.drawCircle(w * 0.40f, h * 0.62f, h * 0.045f, paint);
+            c.drawCircle(w * 0.53f, h * 0.42f, h * 0.045f, paint);
+            // 终点星标 / 雷达环
+            if (themeIdx == 7) {
+                paint.setStyle(android.graphics.Paint.Style.STROKE);
+                paint.setColor(cc[3]); paint.setAlpha(110); paint.setStrokeWidth(2f);
+                c.drawCircle(w * 0.5f, h * 0.5f, w * 0.22f, paint);
+                c.drawCircle(w * 0.5f, h * 0.5f, w * 0.4f, paint);
+                paint.setAlpha(255);
+            } else {
+                paint.setStyle(android.graphics.Paint.Style.FILL);
+                paint.setColor(cc[3]);
+                c.drawCircle(w * 0.88f, h * 0.14f, h * 0.12f, paint);
+                paint.setColor(0xFFFFFFFF);
+                c.drawCircle(w * 0.88f, h * 0.14f, h * 0.05f, paint);
+            }
+            // 自车小箭头
+            paint.setColor(0xFFFFFFFF);
+            android.graphics.Path tri = new android.graphics.Path();
+            tri.moveTo(w * 0.14f, h * 0.76f); tri.lineTo(w * 0.10f, h * 0.93f); tri.lineTo(w * 0.18f, h * 0.93f); tri.close();
+            c.drawPath(tri, paint);
+        }
+        private int blendHex(int a, int b, int t) {
+            float f = t / 255f, g = 1f - f;
+            return 0xFF000000 | ((int) (((a >> 16) & 255) * g + ((b >> 16) & 255) * f)) << 16
+                    | ((int) (((a >> 8) & 255) * g + ((b >> 8) & 255) * f)) << 8
+                    | (int) (((a & 255) * g + (b & 255) * f));
         }
     }
 
@@ -1807,11 +1973,11 @@ public class MainActivity extends Activity {
 
         SettingWidgets.divider(cCfg);
         // 2. 8 套主题色块选择
-        SettingWidgets.subhead(cCfg, "地图主题（与副屏 kMapPresets 一一对应，点色块立即切换）");
+        SettingWidgets.subhead(cCfg, "地图风格 12 套（手机端选择并渲染预览，点击立即下发到开发板）");
         int selTh = sp.getInt("cfg_theme", -1);
         LinearLayout grid = new LinearLayout(this);
         grid.setOrientation(LinearLayout.VERTICAL);
-        for (int r = 0; r < 4; r++) {
+        for (int r = 0; r < 6; r++) {
             LinearLayout row = new LinearLayout(this);
             for (int col = 0; col < 2; col++) {
                 final int idx = r * 2 + col;
@@ -1848,6 +2014,29 @@ public class MainActivity extends Activity {
             grid.addView(row);
         }
         cCfg.addView(grid);
+
+        SettingWidgets.divider(cCfg);
+        SettingWidgets.subhead(cCfg, "地图视角（开发板实时渲染，手机选择 3D / 2D 与俯仰角）");
+        SettingWidgets.segmented(cCfg, new String[]{"3D 立体透视", "2D 平面经典"},
+                sp.getInt("cfg_m3d", 1) != 0 ? 0 : 1, new SettingWidgets.OnSeg() {
+                    @Override public void onSelect(int idx) {
+                        sp.edit().putInt("cfg_m3d", idx == 0 ? 1 : 0).apply();
+                        pushCfgImmediate();
+                        toast(idx == 0 ? "已下发 3D 立体透视" : "已下发 2D 平面地图");
+                    }
+                });
+        final int[] pitchVals = {35, 48, 60, 70};
+        int curP = sp.getInt("cfg_pitch", 48), pIdx = 1;
+        for (int i = 0; i < pitchVals.length; i++) if (pitchVals[i] == curP) pIdx = i;
+        SettingWidgets.segmented(cCfg, new String[]{"35° 远景", "48° 标准", "60° 俯瞰", "70° 高俯"},
+                pIdx, new SettingWidgets.OnSeg() {
+                    @Override public void onSelect(int idx) {
+                        int pv = pitchVals[idx];
+                        sp.edit().putInt("cfg_pitch", pv).putInt("cfg_m3d", 1).apply();
+                        pushCfgImmediate();
+                        toast("已下发俯仰角 " + pv + "°（3D 透视）");
+                    }
+                });
 
         SettingWidgets.divider(cCfg);
         // 3. 方向、走过路线、清爽模式

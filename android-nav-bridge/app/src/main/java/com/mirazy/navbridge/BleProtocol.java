@@ -348,7 +348,7 @@ public class BleProtocol {
     /** 板端显示配置 5B：[theme, bri, flags(bit0北朝上 bit1清爽), trail, area_mask]（th<0 或 br<0 用哨兵让副屏保持原值） */
     public static byte[] packBoardCfg(int th, int br, int flags, int tm, int am) {
         byte[] p = new byte[5];
-        p[0] = (byte) (th >= 0 && th <= 7 ? th : 255);
+        p[0] = (byte) (th >= 0 && th <= 11 ? th : 255);
         p[1] = (byte) (br >= 5 && br <= 100 ? br : 0);
         p[2] = (byte) (flags & 0xff);
         p[3] = (byte) (tm != 0 ? 1 : 0);

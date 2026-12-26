@@ -164,6 +164,7 @@ public class BridgeService extends Service {
         try { Keys.apply(this); } catch (Throwable ignored) {}
         try { callWatcher = new CallWatcher(); callWatcher.start(this); } catch (Throwable ignored) {}
         try { carBcReg = new AmapCarBroadcast(); carBcReg.start(this); } catch (Throwable ignored) {}
+        try { startAiAlertLoop(); } catch (Throwable ignored) {}
     }
 
     private CallWatcher callWatcher;
@@ -538,7 +539,7 @@ public class BridgeService extends Service {
                 String uri;
                 if (dLat != 0 && dLon != 0) {
                     uri = "androidamap://navi?sourceApplication=com.mirazy.navbridge&poiname="
-                            + encodeUrl(dn) + "&lat=" + dLat + "&lon=" + dLon + "&dev=1&style=2";
+                            + encodeUrl(dn) + "&lat=" + dLat + "&lon=" + dLon + "&dev=0&style=2";
                 } else {
                     uri = "androidamap://navi?sourceApplication=com.mirazy.navbridge&keyword="
                             + encodeUrl(dn) + "&dev=1&style=2";
@@ -844,6 +845,110 @@ public class BridgeService extends Service {
         } catch (Throwable ignored) {}
         try { stopForeground(true); } catch (Throwable ignored) {}
         stopSelf();
+    }
+
+    // ================= AI 任务提醒反推到手机 APP（待确认高优通知 + 完成通知 + APP 首页提醒卡） =================
+    public static volatile int aiAlertState = 0;
+    public static volatile int aiAlertPct = 0;
+    public static volatile String aiAlertName = "";
+    public static volatile String aiAlertModel = "";
+    public static volatile long aiAlertCardSeq = 0L;
+    private ScheduledExecutorService aiAlertExec;
+    private long aiAlertLastSeq = -1L;
+    private long aiAlertLastNotifMs = 0L;
+    private String aiAlertLastNotifKey = "";
+    private int aiAlertLastState = -1;
+    private static final String AI_ALERT_CH = "ai_task_alert_ch_v1";
+
+    private void startAiAlertLoop() {
+        if (aiAlertExec != null) aiAlertExec.shutdownNow();
+        aiAlertExec = Executors.newSingleThreadScheduledExecutor();
+        aiAlertExec.scheduleWithFixedDelay(new Runnable() {
+            @Override public void run() {
+                try { pollAiTaskAlert(); } catch (Throwable ignored) {}
+            }
+        }, 5, 3, TimeUnit.SECONDS);
+    }
+
+    private void pollAiTaskAlert() {
+        HttpURLConnection c = null;
+        try {
+            URL u = new URL("http://" + boardIp + ":" + boardPort + "/aistate");
+            c = (HttpURLConnection) u.openConnection(Proxy.NO_PROXY);
+            c.setConnectTimeout(2200);
+            c.setReadTimeout(2600);
+            c.setUseCaches(false);
+            if (c.getResponseCode() != 200) return;
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            InputStream is = c.getInputStream();
+            byte[] buf = new byte[512];
+            int r;
+            while (is != null && (r = is.read(buf)) > 0 && bos.size() < 8192) bos.write(buf, 0, r);
+            JSONObject j = new JSONObject(new String(bos.toByteArray(), StandardCharsets.UTF_8));
+            long seq = j.optLong("seq", 0L);
+            int st = j.optInt("state", 0);
+            int pct = j.optInt("pct", 0);
+            String nm = j.optString("name", "");
+            String md = j.optString("model", "");
+            aiAlertState = st; aiAlertPct = pct; aiAlertName = nm; aiAlertModel = md;
+
+            boolean first = (aiAlertLastSeq < 0L);
+            boolean seqNew = (aiAlertLastSeq != seq);
+            boolean stateJump = (aiAlertLastState != st);
+            aiAlertLastSeq = seq;
+            aiAlertLastState = st;
+            if (st != 1 && st != 3) return;
+            if (first || seqNew || stateJump) aiAlertCardSeq = System.currentTimeMillis();
+
+            String key = st + "|" + nm + "|" + md;
+            boolean want = false;
+            if (first && st == 1) want = true; // 服务启动即处于待确认：补一次系统通知防漏
+            else if (stateJump) want = true;
+            else if (seqNew && !key.equals(aiAlertLastNotifKey)) want = true;
+            long nowMs = System.currentTimeMillis();
+            if (want && (nowMs - aiAlertLastNotifMs > 3500L)) {
+                aiAlertLastNotifKey = key;
+                aiAlertLastNotifMs = nowMs;
+                postAiTaskNotification(st, pct, nm, md);
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
+    private void postAiTaskNotification(int st, int pct, String nm, String md) {
+        try {
+            if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return;
+            NotificationManager nmgr = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nmgr == null) return;
+            if (Build.VERSION.SDK_INT >= 26) {
+                NotificationChannel ch = new NotificationChannel(AI_ALERT_CH, "AI 任务确认与完成提醒", NotificationManager.IMPORTANCE_HIGH);
+                ch.enableVibration(true);
+                ch.setShowBadge(true);
+                ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+                nmgr.createNotificationChannel(ch);
+            }
+            Intent it = new Intent(this, MainActivity.class);
+            it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            PendingIntent pi = PendingIntent.getActivity(this, 4101, it,
+                    PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0));
+            String title = (st == 1) ? "AI 任务需要你来确认" : "AI 任务已完成";
+            String body = (nm != null && nm.length() > 0) ? nm : "当前任务";
+            String mds = (md != null && md.length() > 0) ? md : "WorkBuddy";
+            Notification.Builder nb = (Build.VERSION.SDK_INT >= 26) ? new Notification.Builder(this, AI_ALERT_CH) : new Notification.Builder(this);
+            nb.setSmallIcon(R.drawable.ic_stat_nav)
+              .setContentTitle(title)
+              .setContentText(body)
+              .setStyle(new Notification.BigTextStyle().bigText(body + "\n模型：" + mds + " · 进度 " + pct + "%"))
+              .setPriority(Notification.PRIORITY_HIGH)
+              .setColor(st == 1 ? 0xFFFF8A00 : 0xFF22C55E)
+              .setCategory(Notification.CATEGORY_REMINDER)
+              .setAutoCancel(true)
+              .setContentIntent(pi);
+            if (Build.VERSION.SDK_INT < 26) nb.setDefaults(Notification.DEFAULT_SOUND | Notification.DEFAULT_VIBRATE);
+            nmgr.notify(st == 1 ? 4101 : 4102, nb.build());
+        } catch (Throwable ignored) {}
     }
 
     private void startFg(String text) {
@@ -1585,12 +1690,15 @@ public class BridgeService extends Service {
             final int cl = sp.getInt("cfg_clean", 0);
             final int tm = sp.getInt("cfg_trail", 0);
             final int am = sp.getInt("cfg_area_mask", 15);
+            final int m3d = sp.getInt("cfg_m3d", 1);
+            final int pitch = sp.getInt("cfg_pitch", 48);
             int flags = (nu != 0 ? 1 : 0) | (cl != 0 ? 2 : 0);
             if (bleClient != null && bleClient.isReady()) {
                 try { bleClient.sendTyped(BleProtocol.TYPE_BOARD_CFG, BleProtocol.packBoardCfg(th, br, flags, tm, am), true); } catch (Throwable ignored) {}
             }
             StringBuilder q = new StringBuilder("/cfg?nu=").append(nu)
-                    .append("&cl=").append(cl).append("&tm=").append(tm).append("&am=").append(am);
+                    .append("&cl=").append(cl).append("&tm=").append(tm).append("&am=").append(am)
+                    .append("&m3d=").append(m3d).append("&pitch=").append(pitch);
             if (th >= 0) q.append("&th=").append(th);
             if (br >= 5) q.append("&br=").append(br);
             final String path = q.toString();
@@ -1883,6 +1991,7 @@ public class BridgeService extends Service {
         if (activeInstance == this) activeInstance = null;
         NavStore.bridgeRunning = false;
         if (pushExec != null) pushExec.shutdownNow();
+        if (aiAlertExec != null) aiAlertExec.shutdownNow();
         if (loopCtrl != null) loopCtrl.shutdownNow();
         if (netExec != null) netExec.shutdownNow();
         try {
