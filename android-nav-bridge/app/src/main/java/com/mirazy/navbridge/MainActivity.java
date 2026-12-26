@@ -1817,7 +1817,7 @@ public class MainActivity extends Activity {
     }
 
     private Button swBtn(LinearLayout parent, String txt, int color, float weight) {
-        Button b = mkBtn(txt, color, 12.5f);
+        Button b = mkBtn(txt, color, 12);
         if (weight > 0) parent.addView(b, weightLp());
         else {
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1962,7 +1962,7 @@ public class MainActivity extends Activity {
         LinearLayout stRow2 = new LinearLayout(this);
         for (int i = 0; i < stNames.length; i++) {
             int idx = (i == 2) ? 5 : (i == 3 ? 6 : (i == 4 ? 7 : i));
-            Button b = mkBtn(stNames[i], UiKit.GLASS, 11.5f);
+            Button b = mkBtn(stNames[i], UiKit.GLASS, 11);
             b.setTextColor(UiKit.TEXT_HI);
             if (i < 2) stRow1.addView(b, weightLp()); else stRow2.addView(b, weightLp());
             final String p = "/radio?cmd=idx&i=" + idx;
@@ -2063,7 +2063,7 @@ public class MainActivity extends Activity {
         LinearLayout pRow2 = new LinearLayout(this);
         for (int i = 0; i < poiKws.length; i++) {
             final String kw = poiKws[i];
-            Button b = mkBtn(kw, UiKit.GLASS, 12.5f);
+            Button b = mkBtn(kw, UiKit.GLASS, 12);
             b.setTextColor(UiKit.TEXT_HI);
             if (i < 2) pRow1.addView(b, weightLp()); else pRow2.addView(b, weightLp());
             b.setOnClickListener(new View.OnClickListener() {
@@ -2216,7 +2216,7 @@ public class MainActivity extends Activity {
     }
 
     private void addRadioBtn(LinearLayout row, String text, final String path, final String okMsg) {
-        Button b = mkBtn(text, UiKit.GLASS, 11.5f);
+        Button b = mkBtn(text, UiKit.GLASS, 11);
         b.setTextColor(UiKit.TEXT_HI);
         row.addView(b, weightLp());
         b.setOnClickListener(new View.OnClickListener() {
@@ -2250,7 +2250,7 @@ public class MainActivity extends Activity {
                             }
                             for (int i = 0; i < list.size() && i < 6; i++) {
                                 final AmapNav.Poi p = list.get(i);
-                                Button b = mkBtn(p.name + "（" + shortAddr(p.addr) + "）", UiKit.GLASS, 12.5f);
+                                Button b = mkBtn(p.name + "（" + shortAddr(p.addr) + "）", UiKit.GLASS, 12);
                                 b.setTextColor(UiKit.TEXT_HI);
                                 b.setLayoutParams(fullLp());
                                 extraPoiBox.addView(b);
@@ -2340,7 +2340,7 @@ public class MainActivity extends Activity {
                         + (r.lights >= 0 ? " · 灯" + r.lights : "")
                         + (r.labelTag != null && r.labelTag.length() > 0 ? " · " + r.labelTag : "")
                         + (i == sel ? "  [当前选中]" : "");
-                Button b = mkBtn(label, i == sel ? UiKit.ACCENT : UiKit.GLASS, 12.5f);
+                Button b = mkBtn(label, i == sel ? UiKit.ACCENT : UiKit.GLASS, 12);
                 b.setTextColor(i == sel ? Color.WHITE : UiKit.TEXT_HI);
                 b.setLayoutParams(fullLp());
                 candListBox.addView(b);
@@ -2369,7 +2369,7 @@ public class MainActivity extends Activity {
             List<AmapNav.RoutePlan> list = NavStore.candidates;
             int sel = NavStore.selectedCandIdx;
             if (list != null && !list.isEmpty()) {
-                int[] order = new int[2];
+                int[] order = new int[3];
                 int k = 0;
                 for (int pass = 0; pass < 2; pass++) {
                     for (int i = 0; i < list.size() && i < 3; i++) {
@@ -2662,7 +2662,7 @@ public class MainActivity extends Activity {
             tv.setTextSize(11.5f);
             tv.setTextColor(UiKit.TEXT_HI);
             row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-            Button b = mkBtn("导出 GPX", UiKit.GLASS, 11.5f);
+            Button b = mkBtn("导出 GPX", UiKit.GLASS, 11);
             LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             blp.leftMargin = dp(6);
             row.addView(b, blp);

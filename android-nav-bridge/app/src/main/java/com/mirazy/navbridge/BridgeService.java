@@ -280,10 +280,15 @@ public class BridgeService extends Service {
         if (s != null) s.handlePanelCommandInternal(cmd);
     }
 
+    private volatile String lastExecutedPanelCmd = "";
+    private volatile long lastExecutedPanelCmdMs = 0L;
+
     private void handlePanelCommandInternal(final String cmd) {
         long now = System.currentTimeMillis();
         if (cmd.equals(lastPanelCmdKey) && now - lastPanelCmdTs < 3000L) return;
         lastPanelCmdKey = cmd; lastPanelCmdTs = now;
+        lastExecutedPanelCmd = cmd;
+        lastExecutedPanelCmdMs = now;
         NavStore.lastPanelCmdMsg = "副屏指令：" + cmd + "（处理中）";
         Thread t = new Thread(new Runnable() {
             @Override public void run() { execPanelCmdNow(cmd); }
@@ -446,7 +451,10 @@ public class BridgeService extends Service {
                             String rq = o.optString("req", "");
                             if (seq > 0 && seq != lastPoiReqSeqSeen) {
                                 lastPoiReqSeqSeen = seq;
-                                if (rq.length() > 0) handlePanelCommandInternal(rq);
+                                // 若同一条指令刚通过 BLE 0x20 或本地按钮执行过（30s 窗口内），跳过 WiFi 兜底重放，防 START 重开
+                                boolean dupRecent = rq.equals(lastExecutedPanelCmd)
+                                        && (now - lastExecutedPanelCmdMs < 30000L);
+                                if (rq.length() > 0 && !dupRecent) handlePanelCommandInternal(rq);
                             }
                         }
                     } catch (Throwable ignored) {} finally { routePollBusy = false; }

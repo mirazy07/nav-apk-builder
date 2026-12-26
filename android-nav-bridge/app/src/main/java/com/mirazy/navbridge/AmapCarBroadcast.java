@@ -22,12 +22,7 @@ public class AmapCarBroadcast extends BroadcastReceiver {
     public synchronized void start(Context c) {
         if (receiver != null) return;
         final Context app = c.getApplicationContext();
-        receiver = new BroadcastReceiver() {
-            @Override
-            public void onReceive(Context ctx, Intent i) {
-                handleIntent(i);
-            }
-        };
+        receiver = this;
         try {
             IntentFilter f = new IntentFilter("AUTONAVI_STANDARD_BROADCAST_SEND");
             if (Build.VERSION.SDK_INT >= 33) app.registerReceiver(receiver, f, Context.RECEIVER_EXPORTED);
@@ -36,6 +31,11 @@ public class AmapCarBroadcast extends BroadcastReceiver {
         } catch (Throwable t) {
             bcDiag = "注册失败: " + t.getMessage();
         }
+    }
+
+    @Override
+    public void onReceive(Context ctx, Intent i) {
+        handleIntent(i);
     }
 
     private void handleIntent(Intent i) {
