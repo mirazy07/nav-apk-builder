@@ -613,6 +613,11 @@ public class BleClient {
             NavStore.bleLastHbTs = System.currentTimeMillis();
             NavStore.bleConnected = true;
             NavStore.bleStatus = "副屏已连接 · MTU " + mtu + " · 心跳正常";
+        } else if (type == BleProtocol.TYPE_PANEL_REQ && len > 0) {
+            try {
+                String s = new String(payload, 0, len, java.nio.charset.StandardCharsets.UTF_8).trim();
+                BridgeService.handlePanelCommand(s);
+            } catch (Throwable ignored) {}
         } else if (type == BleProtocol.TYPE_MUSIC_CMD && len >= 1) {
             final int cmd = payload[0] & 0xff;
             final int arg = (len >= 2) ? (payload[1] & 0xff) : -1;

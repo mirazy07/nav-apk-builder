@@ -36,6 +36,7 @@ import java.net.Proxy;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.Enumeration;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -57,6 +58,7 @@ public class BridgeService extends Service {
     public static final String ACTION_PUSH_MAP_NOW = "com.mirazy.navbridge.PUSH_MAP_NOW";
     public static final String ACTION_DEMO_MAP = "com.mirazy.navbridge.DEMO_MAP";
     public static final String ACTION_PUSH_CFG = "com.mirazy.navbridge.PUSH_CFG";
+    public static final String ACTION_WAKE_ONLY = "com.mirazy.navbridge.WAKE_ONLY";
 
     private static final String CH_ID = "nav_bridge_ch";
     private static final int NOTIF_ID = 2002;
@@ -120,6 +122,10 @@ public class BridgeService extends Service {
             NavStore.lastGpsTs = System.currentTimeMillis();
             NavStore.gpsText = String.format(java.util.Locale.US, "%.5f, %.5f（车速 %.0f km/h，海拔 %.0f m）",
                     NavStore.lat, NavStore.lon, NavStore.speedKmh, NavStore.alt);
+            try {
+                RideRecorder.onFix(NavStore.lat, NavStore.lon, NavStore.speedKmh,
+                        loc.getTime() > 0 ? loc.getTime() : System.currentTimeMillis());
+            } catch (Throwable ignored) {}
         }
         @Override public void onStatusChanged(String provider, int status, Bundle extras) {}
         @Override public void onProviderEnabled(String provider) {}
@@ -144,6 +150,335 @@ public class BridgeService extends Service {
             }
         } catch (Throwable ignored) {}
         ensureBleClient();
+        NavStore.callShowEnabled = getSharedPreferences("navbridge", MODE_PRIVATE).getBoolean("call_show", true);
+        try { RideRecorder.init(this); } catch (Throwable ignored) {}
+        try { Keys.apply(this); } catch (Throwable ignored) {}
+        try { callWatcher = new CallWatcher(); callWatcher.start(this); } catch (Throwable ignored) {}
+        try { carBcReg = new AmapCarBroadcast(); carBcReg.start(this); } catch (Throwable ignored) {}
+    }
+
+    private CallWatcher callWatcher;
+    private AmapCarBroadcast carBcReg;
+    private String lastCallPushed = "";
+    private long lastCallPushMs = 0L;
+    private long lastFastMoveMs = 0L;
+    private long lastExtrasSlowMs = 0L;
+    private volatile long lastPoiReqSeqSeen = 0L;
+    private volatile String lastPanelCmdKey = "";
+    private volatile long lastPanelCmdTs = 0L;
+    private volatile boolean routePollBusy = false;
+    public static volatile int panelModeCode = 0; // 0 car / 1 bike / 2 walk，默认驾车
+    private volatile String lastPoiKeyword = "";
+
+    public void publicEnsureLoops() { ensureLoopsRunning(); }
+
+    /** 确保前台服务已唤醒但不错误开启导航会话（供 APP 里收音机/选路线/推送候选等独立功能调用） */
+    public static void ensureServiceAwake(Context c) {
+        try {
+            Intent i = new Intent(c.getApplicationContext(), BridgeService.class);
+            i.setAction(ACTION_WAKE_ONLY);
+            if (Build.VERSION.SDK_INT >= 26) c.getApplicationContext().startForegroundService(i);
+            else c.getApplicationContext().startService(i);
+        } catch (Throwable t) {
+            try { c.getApplicationContext().startService(new Intent(c.getApplicationContext(), BridgeService.class).setAction(ACTION_WAKE_ONLY)); } catch (Throwable ignored) {}
+        }
+    }
+
+    /** 推送候选路线二进制包到副屏选路线页（BLE 0x21 + 同 WiFi HTTP POST /routeopts?open=1 双通道） */
+    public void pushRouteOptionsBinary(final byte[] pkt, final boolean openPage) {
+        if (pkt == null) return;
+        try {
+            if (bleClient != null && bleClient.isReady()) {
+                bleClient.sendTyped(BleProtocol.TYPE_ROUTE_OPTS, pkt, true);
+            }
+        } catch (Throwable ignored) {}
+        if (netExec != null) {
+            netExec.submit(new Runnable() {
+                @Override public void run() {
+                    postWifiBytesNow(openPage ? "/routeopts?open=1" : "/routeopts", pkt);
+                }
+            });
+        }
+    }
+
+    public void openRoutePickerOnBoard() {
+        netExec.submit(new Runnable() {
+            @Override public void run() { httpGetBoardNow("/routeopts?open=1"); }
+        });
+    }
+
+    public static void pushCandidatesToBoard() {
+        BridgeService s = activeInstance;
+        if (s == null) return;
+        final byte[] pkt = RouteCandidates.packForBoard(NavStore.candidates, NavStore.selectedCandIdx, panelModeCode);
+        s.pushRouteOptionsBinary(pkt, false);
+    }
+
+    /** 供 APP 内按钮调用：先唤醒服务循环，再执行面板指令（如 POI|加油站），避免 activeInstance 为空丢指令 */
+    public static void runPanelCommand(final Context c, final String cmd) {
+        if (cmd == null || cmd.length() == 0) return;
+        ensureServiceAwake(c);
+        BridgeService s = activeInstance;
+        if (s != null) { s.handlePanelCommandInternal(cmd); return; }
+        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(new Runnable() {
+            @Override public void run() {
+                BridgeService s2 = activeInstance;
+                if (s2 != null) s2.handlePanelCommandInternal(cmd);
+                else NavStore.lastPanelCmdMsg = "后台服务正在启动，请 2 秒后重试该按钮";
+            }
+        }, 1000L);
+    }
+
+    /** SDK GPS/模拟导航或巡航启动时：唤醒推送循环并清掉本地 Tracker，改由 SDK 回调驱动推送 */
+    public static void notifySdkNavStarted(Context c) {
+        ensureServiceAwake(c);
+        BridgeService s = activeInstance;
+        if (s != null) s.enterSdkNavMode();
+    }
+
+    public void enterSdkNavMode() {
+        currentTracker = null;
+        ensureLoopsRunning();
+    }
+
+    public void refreshCallWatcher() {
+        if (callWatcher == null) callWatcher = new CallWatcher();
+        callWatcher.start(this);
+    }
+
+    public static void refreshCallWatcherStatic(Context c) {
+        BridgeService s = activeInstance;
+        if (s != null) s.refreshCallWatcher();
+        else ensureServiceAwake(c);
+    }
+
+    /** 把候选路线 WGS 折线抽稀投影为以手机当前位置为原点的米级 dx,dy（供 SDK 导航 3D 路线显示） */
+    private static int[] projectRouteRelative(AmapNav.RoutePlan rp, double lat, double lon) {
+        if (rp == null || rp.lats == null || rp.lats.length < 2 || lat == 0) return new int[0];
+        int n = rp.lats.length;
+        int cnt = Math.min(110, n);
+        int[] out = new int[cnt * 2];
+        double mLat = 111320.0, mLon = 111320.0 * Math.cos(Math.toRadians(lat));
+        int best = 0;
+        double bestD = Double.MAX_VALUE;
+        for (int i = 0; i < n; i++) {
+            double d = Math.hypot((rp.lons[i] - lon) * mLon, (rp.lats[i] - lat) * mLat);
+            if (d < bestD) { bestD = d; best = i; }
+        }
+        for (int k = 0; k < cnt; k++) {
+            int idx = Math.min(n - 1, best + k * Math.max(1, (n - best) / cnt));
+            out[k * 2] = (int) Math.round((rp.lons[idx] - lon) * mLon);
+            out[k * 2 + 1] = (int) Math.round((rp.lats[idx] - lat) * mLat);
+        }
+        return out;
+    }
+
+    /** 副屏主动发来 0x20 UTF-8 指令（或 WiFi 轮询到 req_seq 变更） */
+    public static void handlePanelCommand(String cmd) {
+        if (cmd == null || cmd.length() == 0) return;
+        BridgeService s = activeInstance;
+        if (s != null) s.handlePanelCommandInternal(cmd);
+    }
+
+    private void handlePanelCommandInternal(final String cmd) {
+        long now = System.currentTimeMillis();
+        if (cmd.equals(lastPanelCmdKey) && now - lastPanelCmdTs < 3000L) return;
+        lastPanelCmdKey = cmd; lastPanelCmdTs = now;
+        NavStore.lastPanelCmdMsg = "副屏指令：" + cmd + "（处理中）";
+        Thread t = new Thread(new Runnable() {
+            @Override public void run() { execPanelCmdNow(cmd); }
+        }, "panel-cmd");
+        t.start();
+    }
+
+    private void execPanelCmdNow(String cmd) {
+        try {
+            String[] parts = cmd.split("\\|", -1);
+            String head = parts[0].trim().toUpperCase(java.util.Locale.US);
+            String webKey = getSharedPreferences("navbridge", MODE_PRIVATE).getString("amap_key", "").trim();
+            if ("POI".equals(head) && parts.length >= 2) {
+                String kw = parts[1].trim();
+                lastPoiKeyword = kw;
+                String mode = RouteCandidates.modeStr(panelModeCode);
+                double gLat = NavStore.lat, gLon = NavStore.lon;
+                boolean hasLoc = NavStore.hasGps || (System.currentTimeMillis() - NavStore.lastGpsTs < 600000L);
+                if (!hasLoc) {
+                    ensureLoopsRunning();
+                    Thread.sleep(1200);
+                    hasLoc = NavStore.hasGps;
+                    gLat = NavStore.lat; gLon = NavStore.lon;
+                }
+                if (!hasLoc || gLat == 0) {
+                    NavStore.lastPoiResultText = "尚未获取手机定位，无法搜周边「" + kw + "」";
+                    NavStore.lastPanelCmdMsg = NavStore.lastPoiResultText;
+                    return;
+                }
+                double[] gcj = ChinaCoord.wgsToGcj(gLon, gLat);
+                List<AmapNav.Poi> pois;
+                try {
+                    pois = AmapNav.searchPoiAround(webKey, kw, gcj[0], gcj[1], 5);
+                    if (pois.isEmpty()) pois = AmapNav.searchPoi(webKey, kw);
+                } catch (Exception e) {
+                    NavStore.lastPoiResultText = "搜索「" + kw + "」失败：" + e.getMessage();
+                    NavStore.lastPanelCmdMsg = NavStore.lastPoiResultText;
+                    return;
+                }
+                if (pois == null || pois.isEmpty()) {
+                    NavStore.lastPoiResultText = "附近 5km 未找到「" + kw + "」";
+                    NavStore.lastPanelCmdMsg = NavStore.lastPoiResultText;
+                    return;
+                }
+                StringBuilder poiSb = new StringBuilder("附近找到 ");
+                poiSb.append(pois.size()).append(" 个「").append(kw).append("」，首选：").append(pois.get(0).name);
+                NavStore.lastPoiResultText = poiSb.toString();
+                AmapNav.Poi target = pois.get(0);
+                NavStore.lastPanelCmdMsg = "已为副屏找到「" + target.name + "」，正在算多候选路线…";
+                RouteCandidates.computeAsync(this, webKey, mode, gLat, gLon, target.lonGcj, target.latGcj,
+                        kw + "·" + target.name, true, new RouteCandidates.RouteComputeListener() {
+                            @Override public void onDone(List<AmapNav.RoutePlan> plans, String msg) {
+                                NavStore.lastPanelCmdMsg = msg + " · 可在副屏选路线或点开始导航";
+                                byte[] pkt = RouteCandidates.packForBoard(plans, NavStore.selectedCandIdx, panelModeCode);
+                                pushRouteOptionsBinary(pkt, true);
+                            }
+                        });
+            } else if ("SEL".equals(head) && parts.length >= 2) {
+                try {
+                    int i = Integer.parseInt(parts[1].trim());
+                    if (i >= 0 && i < NavStore.candidates.size()) {
+                        NavStore.selectedCandIdx = i;
+                        pushCandidatesToBoard();
+                        NavStore.lastPanelCmdMsg = "副屏选中第 " + (i + 1) + " 条路线";
+                    }
+                } catch (Exception ignored) {}
+            } else if ("MODE".equals(head) && parts.length >= 2) {
+                int mc = 0;
+                try { mc = Integer.parseInt(parts[1].trim()); } catch (Exception ignored) {}
+                if (mc < 0 || mc > 2) mc = 0;
+                panelModeCode = mc;
+                NavStore.lastPanelCmdMsg = "副屏切换出行方式：" + (mc == 1 ? "骑行" : (mc == 2 ? "步行" : "驾车")) + "（默认保持驾车不降级摩托）";
+                if (lastPoiKeyword.length() > 0 && NavStore.hasGps) {
+                    execPanelCmdNow("POI|" + lastPoiKeyword);
+                }
+            } else if ("START".equals(head) && parts.length >= 2) {
+                int idx = 0;
+                try { idx = Integer.parseInt(parts[1].trim()); } catch (Exception ignored) {}
+                if (parts.length >= 3) {
+                    try { panelModeCode = Integer.parseInt(parts[2].trim()); } catch (Exception ignored) {}
+                }
+                if (idx < 0 || idx >= NavStore.candidates.size()) idx = NavStore.selectedCandIdx;
+                if (idx < 0 || idx >= NavStore.candidates.size()) {
+                    NavStore.lastPanelCmdMsg = "副屏请求开始导航，但当前无候选路线";
+                    return;
+                }
+                AmapNav.RoutePlan rp = NavStore.candidates.get(idx);
+                NavStore.selectedCandIdx = idx;
+                startCandidateTrackerNav(rp);
+            }
+        } catch (Throwable t) {
+            NavStore.lastPanelCmdMsg = "处理副屏指令异常: " + t.getMessage();
+        }
+    }
+
+    /** 将选中的候选路线注入现有 Tracker 推送循环（支持转向/3D路线/周边3D地图，纯蓝牙也能推） */
+    public void startCandidateTrackerNav(final AmapNav.RoutePlan rp) {
+        if (rp == null) return;
+        ensureLoopsRunning();
+        currentTracker = new AmapNav.Tracker(rp);
+        NavStore.navSessionActive = true;
+        NavStore.lastPanelCmdMsg = "已开始导航到「" + rp.name + "」（" + rp.mode + " · 全程 "
+                + String.format(java.util.Locale.US, "%.1f", rp.totalM / 1000.0) + "km）";
+        NavStore.navSummary = NavStore.lastPanelCmdMsg;
+    }
+
+    private void tickExtras(long now) {
+        // 1) 来电横幅双通道下发（节流，绝不阻塞 10Hz push 线程）
+        final String cbNow = NavStore.callBanner != null ? NavStore.callBanner : "";
+        boolean changed = !cbNow.equals(lastCallPushed);
+        if (cbNow.length() > 0 && (changed || now - lastCallPushMs > 8000L) && netExec != null) {
+            lastCallPushed = cbNow;
+            lastCallPushMs = now;
+            final byte[] raw = cbNow.getBytes(StandardCharsets.UTF_8);
+            netExec.submit(new Runnable() {
+                @Override public void run() {
+                    try {
+                        if (bleClient != null && bleClient.isReady()) {
+                            bleClient.sendTyped((byte) 0x22, raw, true);
+                        }
+                    } catch (Throwable ignored) {}
+                    httpGetBoardNow("/call?text=" + encodeUrl(cbNow));
+                }
+            });
+        } else if (cbNow.length() == 0 && lastCallPushed.length() > 0 && netExec != null) {
+            lastCallPushed = "";
+            netExec.submit(new Runnable() {
+                @Override public void run() {
+                    try {
+                        if (bleClient != null && bleClient.isReady()) {
+                            bleClient.sendTyped((byte) 0x22, new byte[0], false);
+                        }
+                    } catch (Throwable ignored) {}
+                    httpGetBoardNow("/call?clear=1");
+                }
+            });
+        }
+
+        // 2) 轨迹自动记录空闲收尾：连续 3 分钟低速/静止则结束上一段（下次移动 RideRecorder 自动再开）
+        if (NavStore.speedKmh > 4f) lastFastMoveMs = now;
+        if (now - lastExtrasSlowMs > 15000L) {
+            lastExtrasSlowMs = now;
+            if (lastFastMoveMs > 0 && now - lastFastMoveMs > 180000L && RideRecorder.isEnabled()) {
+                netExec.submit(new Runnable() {
+                    @Override public void run() { try { RideRecorder.stopRide(); } catch (Throwable ignored) {} }
+                });
+            }
+        }
+
+        // 3) 纯 WiFi 通道兜底：4 秒拉一次副屏 /routeopts 的 req_seq（BLE 0x20 为主通道，这里做备用）
+        if (!routePollBusy && (now % 4000L) < 1100L) {
+            routePollBusy = true;
+            netExec.submit(new Runnable() {
+                @Override public void run() {
+                    try {
+                        String body = httpGetBoardBodyNow("/routeopts");
+                        if (body != null && body.contains("\"req_seq\"")) {
+                            JSONObject o = new JSONObject(body);
+                            long seq = o.optLong("req_seq", 0L);
+                            String rq = o.optString("req", "");
+                            if (seq > 0 && seq != lastPoiReqSeqSeen) {
+                                lastPoiReqSeqSeen = seq;
+                                if (rq.length() > 0) handlePanelCommandInternal(rq);
+                            }
+                        }
+                    } catch (Throwable ignored) {} finally { routePollBusy = false; }
+                }
+            });
+        }
+    }
+
+    private static String encodeUrl(String s) {
+        try { return java.net.URLEncoder.encode(s, "UTF-8"); } catch (Exception e) { return ""; }
+    }
+
+    private String httpGetBoardBodyNow(String pathAndQuery) {
+        HttpURLConnection c = null;
+        try {
+            c = (HttpURLConnection) new URL("http://" + boardIp + ":" + boardPort + pathAndQuery).openConnection(Proxy.NO_PROXY);
+            c.setRequestMethod("GET");
+            c.setConnectTimeout(1800);
+            c.setReadTimeout(2200);
+            if (c.getResponseCode() != 200) return null;
+            InputStream in = c.getInputStream();
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] b = new byte[2048];
+            int r;
+            while ((r = in.read(b)) != -1) { bos.write(b, 0, r); if (bos.size() > 65536) break; }
+            in.close();
+            return new String(bos.toByteArray(), StandardCharsets.UTF_8);
+        } catch (Throwable t) {
+            return null;
+        } finally {
+            if (c != null) c.disconnect();
+        }
     }
 
     public void kickBleScan() {
@@ -199,7 +534,7 @@ public class BridgeService extends Service {
                 if (bleClient != null) bleClient.disconnectNow();
                 return START_STICKY;
             }
-            if (ACTION_SET_TRANSPORT.equals(action)) {
+            if (ACTION_SET_TRANSPORT.equals(action) || ACTION_WAKE_ONLY.equals(action)) {
                 ensureLoopsRunning();
                 return START_STICKY;
             }
@@ -262,6 +597,7 @@ public class BridgeService extends Service {
         NavStore.lastPushMsg = "导航已结束（已通知副屏回横屏主页）";
         if (pushExec != null) { pushExec.shutdownNow(); pushExec = null; }
         currentTracker = null;
+        try { NavStore.cruiseActive = false; NavStore.sdkNavActive = false; RideRecorder.stopRide(); } catch (Throwable ignored) {}
         if (bleClient != null) { bleClient.shutdown(); bleClient = null; }
         try {
             LocationManager lm = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
@@ -378,9 +714,26 @@ public class BridgeService extends Service {
             });
         }
 
+        // 三数据源择优合并：无障碍前台读屏（5s 新鲜度内最准、1.5s 刷新）优先补充 → 车机广播（12s）→ 通知监听（常规窗口）
         NavParser.Result nr = NavStore.latestNav;
+        String srcTag = "通知监听";
+        String localEta = nr != null ? nr.eta : "";
+        NavParser.Result sc = NavStore.screenNav;
+        if (sc != null && NavStore.screenNavTs > 0 && (now - NavStore.screenNavTs) < 6000L && (sc.turnKnown || sc.distKnown)) {
+            nr = sc;
+            srcTag = "无障碍读屏";
+            if (localEta == null || localEta.length() == 0) localEta = sc.eta;
+        } else {
+            NavParser.Result cb = NavStore.carBcNav;
+            if (cb != null && (now - NavStore.carBcTs) < 12000L && (cb.turnKnown || cb.distKnown) && (nr == null || (now - nr.ts) > 12000L)) {
+                nr = cb;
+                srcTag = "车机广播";
+                localEta = cb.eta;
+            }
+        }
         long age = nr != null ? (now - nr.ts) : Long.MAX_VALUE;
-        long freshWindow = NavStore.amapNotifPresent ? 120000L : 60000L;
+        if ("无障碍读屏".equals(srcTag)) age = now - NavStore.screenNavTs;
+        long freshWindow = "无障碍读屏".equals(srcTag) ? 8000L : (NavStore.amapNotifPresent ? 120000L : 60000L);
         if (nr != null && age < freshWindow) {
             String mturn = nr.turn != null ? nr.turn : "straight";
             int mdist = nr.distKnown ? Math.max(0, nr.dist) : 0;
@@ -414,16 +767,16 @@ public class BridgeService extends Service {
                         try { bleClient.sendAreas(BleProtocol.packAreas(g_areasCache)); } catch (Throwable ignored) {}
                     }
                     NavStore.pushOk++;
-                    NavStore.lastPushMsg = "高德App同步推送中（含周边3D地图） · 成功 " + NavStore.pushOk;
+                    NavStore.lastPushMsg = "高德App同步推送中（" + srcTag + " + 周边3D地图） · 成功 " + NavStore.pushOk;
                 } else {
                     NavStore.lastPushMsg = "已收到高德通知 · 等待副屏 BLE 连接（可点扫描连接）";
                 }
             } else {
                 pushWifi(mturn, mdist, mroad, nr.eta != null ? nr.eta : "", mhdg, new int[0], 0, roadsNow, now);
             }
-            NavStore.navSummary = "高德App同步：" + turnCn(mturn) + (nr.distKnown ? " " + mdist + "米" : "")
+            NavStore.navSummary = "高德App同步（" + srcTag + "）：" + turnCn(mturn) + (nr.distKnown ? " " + mdist + "米" : "")
                     + (mroad.length() > 0 ? " · " + mroad : "")
-                    + (nr.eta != null && nr.eta.length() > 0 ? " · 预计" + nr.eta : "");
+                    + (localEta != null && localEta.length() > 0 ? " · 预计" + localEta : "");
         } else if (!mirrorStopSent) {
             mirrorStopSent = true;
             smoothValid = false;
@@ -462,6 +815,7 @@ public class BridgeService extends Service {
         }
         lastFullTickMs = now;
         tickCounter++;
+        tickExtras(now);
         updateSmoothMpp();
         WeatherData wdNow = WeatherBridge.latest;
         if (wdNow.valid) { tempC = wdNow.tempC10 / 10.0; hasTemp = true; }
@@ -571,6 +925,51 @@ public class BridgeService extends Service {
 
         if (NavStore.mirrorAmapEnabled) {
             tickMirrorPush(now);
+            return;
+        }
+
+        if (NavStore.cruiseActive && currentTracker == null) {
+            // SDK 智能巡航：推车速 + 巡航提示，10Hz 平滑帧复用 smooth* 变量
+            String rtxt = NavStore.sdkRoad != null && NavStore.sdkRoad.length() > 0 ? NavStore.sdkRoad : "智能巡航中";
+            baseDist = 0; baseDistTs = now; smoothValid = true;
+            smoothTurn = "straight"; smoothRoad = rtxt; smoothEta = "";
+            smoothHdg = NavStore.hdg; smoothRemM = 0; smoothRemS = 0; smoothProgress = 0; smoothEtaH = -1; smoothEtaM = -1;
+            NavStore.navSummary = "智能巡航：车速 " + (int) NavStore.speedKmh + " km/h · " + rtxt;
+            if ("wifi".equals(transport)) {
+                pushWifi("straight", 0, rtxt, "", NavStore.hdg, new int[0], 0, new JSONArray(), now);
+            } else {
+                pushBle("straight", 0, rtxt, "", NavStore.hdg, new int[0], 0, g_roadsCache != null ? g_roadsCache : new JSONArray(), now);
+            }
+            return;
+        }
+
+        if (NavStore.sdkNavActive && currentTracker == null) {
+            // 内嵌 SDK GPS / 模拟导航：由 onNaviInfoUpdate 回调的转向、距离、剩余时间驱动 10Hz 推送
+            String sTurn = NavStore.sdkTurn != null && NavStore.sdkTurn.length() > 0 ? NavStore.sdkTurn : "straight";
+            int sDist = Math.max(0, NavStore.sdkDist);
+            String sRoad = NavStore.sdkRoad != null ? NavStore.sdkRoad : "";
+            String sEta = NavStore.sdkEta != null ? NavStore.sdkEta : "";
+            baseDist = sDist; baseDistTs = now; smoothValid = true;
+            smoothTurn = sTurn; smoothRoad = sRoad; smoothEta = sEta;
+            smoothHdg = NavStore.hdg; smoothRemM = Math.max(0, NavStore.sdkRemainM); smoothRemS = Math.max(0, NavStore.sdkRemainS);
+            smoothProgress = 0; smoothEtaH = -1; smoothEtaM = -1;
+            try {
+                if (sEta.contains(":")) {
+                    String[] em = sEta.split(":");
+                    smoothEtaH = Integer.parseInt(em[0].trim());
+                    smoothEtaM = Integer.parseInt(em[1].trim());
+                }
+            } catch (Exception ignored) {}
+            NavStore.navSummary = NavStore.sdkNavSummary;
+            int[] sRoute = (NavStore.hasGps && NavStore.candidates != null
+                    && NavStore.selectedCandIdx >= 0 && NavStore.selectedCandIdx < NavStore.candidates.size())
+                    ? projectRouteRelative(NavStore.candidates.get(NavStore.selectedCandIdx), NavStore.lat, NavStore.lon) : new int[0];
+            JSONArray sRoads = g_roadsCache != null ? g_roadsCache : new JSONArray();
+            if ("wifi".equals(transport)) {
+                pushWifi(sTurn, sDist, sRoad, sEta, NavStore.hdg, sRoute, sRoute.length / 2, sRoads, now);
+            } else {
+                pushBle(sTurn, sDist, sRoad, sEta, NavStore.hdg, sRoute, sRoute.length / 2, sRoads, now);
+            }
             return;
         }
 
@@ -988,6 +1387,57 @@ public class BridgeService extends Service {
         } finally {
             if (c != null) c.disconnect();
         }
+    }
+
+    /** POST 文本（JSON/UTF-8）到副屏指定路径，强制绕过代理 */
+    public void postBoardJsonAsync(final String path, final String json, final String okMsg) {
+        ensureServiceAwake(this);
+        if (netExec == null) return;
+        netExec.submit(new Runnable() {
+            @Override public void run() {
+                HttpURLConnection c = null;
+                try {
+                    byte[] body = json.getBytes(StandardCharsets.UTF_8);
+                    c = (HttpURLConnection) new URL("http://" + boardIp + ":" + boardPort + path).openConnection(Proxy.NO_PROXY);
+                    c.setRequestMethod("POST");
+                    c.setConnectTimeout(3500);
+                    c.setReadTimeout(5000);
+                    c.setDoOutput(true);
+                    c.setFixedLengthStreamingMode(body.length);
+                    c.setRequestProperty("Content-Type", "application/json;charset=UTF-8");
+                    OutputStream os = c.getOutputStream();
+                    os.write(body); os.close();
+                    int code = c.getResponseCode();
+                    NavStore.lastPushMsg = (code == 200 ? okMsg : ("推送失败 HTTP " + code + "（确认副屏与手机在同一 WiFi）"));
+                } catch (Throwable t) {
+                    NavStore.lastPushMsg = "推送播客/收音机失败：" + t.getMessage() + "（RSS 与推送需手机与副屏同一局域网 WiFi）";
+                } finally {
+                    if (c != null) c.disconnect();
+                }
+            }
+        });
+    }
+
+    public void httpBoardGetAsync(final String path, final String okMsg) {
+        ensureServiceAwake(this);
+        if (netExec == null) return;
+        netExec.submit(new Runnable() {
+            @Override public void run() {
+                HttpURLConnection c = null;
+                try {
+                    c = (HttpURLConnection) new URL("http://" + boardIp + ":" + boardPort + path).openConnection(Proxy.NO_PROXY);
+                    c.setRequestMethod("GET");
+                    c.setConnectTimeout(3000);
+                    c.setReadTimeout(3500);
+                    int code = c.getResponseCode();
+                    NavStore.lastPushMsg = code == 200 ? okMsg : ("副屏返回 HTTP " + code);
+                } catch (Throwable t) {
+                    NavStore.lastPushMsg = "连不上副屏 WiFi：" + t.getMessage();
+                } finally {
+                    if (c != null) c.disconnect();
+                }
+            }
+        });
     }
 
     private void postWifiRawNow(String json) {

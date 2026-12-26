@@ -2,8 +2,38 @@ package com.mirazy.navbridge;
 
 /** 跨服务共享的最新状态（内存 volatile） */
 public class NavStore {
-    public static final String APP_VER = "3.11"; // 仅供内部日志识别，界面不展示版本号
+    public static final String APP_VER = "3.12"; // 仅供内部日志识别，界面不展示版本号
     public static volatile String weatherSummary = "尚未拉取天气（默认 Open-Meteo 免 Key）";
+
+    // 高德同步第二/第三数据源（无障碍读屏、车机版广播）
+    public static volatile NavParser.Result screenNav = null;
+    public static volatile long screenNavTs = 0L;
+    public static volatile String screenRaw = "";
+    public static volatile String screenDiag = "无障碍读屏未连接";
+    public static volatile NavParser.Result carBcNav = null;
+    public static volatile long carBcTs = 0L;
+    public static volatile boolean mirrorScreenPreferred = true; // 无障碍前台读屏补充优先
+
+    // 来电提醒（推副屏横幅）
+    public static volatile boolean callShowEnabled = true;
+    public static volatile String callBanner = ""; // 非空表示正在来电提示，内容为显示文字
+
+    // SDK / 巡航 / 选路线面板状态
+    public static volatile String sdkNavSummary = "SDK 引擎未开启";
+    public static volatile boolean cruiseActive = false;
+    public static volatile int routeCandCount = 0;
+    public static volatile java.util.List<AmapNav.RoutePlan> candidates = new java.util.ArrayList<>();
+    public static volatile int selectedCandIdx = 0;
+    public static volatile String candDestName = "";
+    public static volatile double candDestLonGcj = 0, candDestLatGcj = 0;
+    public static volatile boolean sdkNavActive = false;
+    public static volatile String sdkTurn = "straight";
+    public static volatile int sdkDist = 0;
+    public static volatile String sdkRoad = "";
+    public static volatile String sdkEta = "";
+    public static volatile int sdkRemainM = 0, sdkRemainS = 0, sdkLightCount = 0, sdkSpeedKmh = 0;
+    public static volatile String lastPanelCmdMsg = "副屏选路指令：无";
+    public static volatile String lastPoiResultText = "";
 
     // 高德通知监听诊断（供 APP 自检面板与镜像推送判断真实状态）
     public static volatile boolean listenerConnected = false;

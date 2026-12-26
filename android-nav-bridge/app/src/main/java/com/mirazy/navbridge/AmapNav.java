@@ -40,6 +40,9 @@ public class AmapNav {
         public double totalM = 0;
         public int totalDurS = 0;
         public List<StepInfo> steps = new ArrayList<>();
+        public int lights = -1;
+        public String labelTag = "";
+        public long sdkPathId = 0;
     }
 
     private static byte[] httpGet(String urlStr) throws Exception {
@@ -349,11 +352,17 @@ public class AmapNav {
             throw new Exception("高德未返回可用路线（起点与终点距离过近或无路网可达）");
         }
 
-        JSONObject path0 = paths.getJSONObject(0);
+        return parseRestPath(paths.getJSONObject(0), mode, oLonWgs, oLatWgs, dLonGcj, dLatGcj, destLabel);
+    }
+
+    static RoutePlan parseRestPath(JSONObject path0, String mode, double oLonWgs, double oLatWgs,
+                                   double dLonGcj, double dLatGcj, String destLabel) throws Exception {
         RoutePlan rp = new RoutePlan();
         rp.mode = mode;
         rp.name = destLabel != null && destLabel.length() > 0 ? destLabel : "目的地";
         rp.totalDurS = (int) path0.optDouble("duration", 600);
+        String tl = path0.optString("traffic_lights", "");
+        if (tl.length() > 0) { try { rp.lights = Integer.parseInt(tl); } catch (Exception ignored) {} }
 
         JSONArray stepsArr = path0.optJSONArray("steps");
         List<double[]> allPts = new ArrayList<>();
@@ -375,7 +384,6 @@ public class AmapNav {
                 else st.turnType = 0;
 
                 String r = so.optString("road", "");
-                // 优先提取“进入XX路”的目标路名（转弯后要走的路更直观）
                 int pEnter = inst.indexOf("进入");
                 if (pEnter >= 0) {
                     String after = inst.substring(pEnter + 2).replaceAll("[，,。;；\\s].*$", "");
@@ -383,19 +391,14 @@ public class AmapNav {
                 }
                 if (r == null) r = "";
                 st.road = r;
-                // endM 稍后根据全局 cum 计算
-                st.endM = -Math.max(0, lastIdx); // 暂存负的最后点下标，后面换算成米
+                st.endM = -Math.max(0, lastIdx);
                 if (i == stepsArr.length() - 1 && st.turnType == 0) st.turnType = 4;
                 rp.steps.add(st);
-                if (lastIdx < before) {
-                    // 本 step 无独立新坐标点：使用上一个点下标
-                    st.endM = -Math.max(0, before - 1);
-                }
+                if (lastIdx < before) st.endM = -Math.max(0, before - 1);
             }
         }
 
         if (allPts.size() < 2) {
-            // 极少数接口未返回 polyline 时，直接直线连接起终点兜底
             allPts.clear();
             allPts.add(new double[]{oLonWgs, oLatWgs});
             double[] dw = ChinaCoord.gcjToWgs(dLonGcj, dLatGcj);
@@ -427,6 +430,83 @@ public class AmapNav {
         if (rp.steps.size() > 0) rp.steps.get(rp.steps.size() - 1).endM = rp.totalM;
         if (rp.totalDurS <= 0) rp.totalDurS = (int) Math.max(60, rp.totalM / 5.0);
         return rp;
+    }
+
+    /** Web 服务 REST 多候选（驾车开启 alternative_route=3，返回最多 3 条备选路线，保持 mode 不降级） */
+    public static List<RoutePlan> planRestMulti(String key, String mode, double oLatWgs, double oLonWgs,
+                                               double dLonGcj, double dLatGcj, String destLabel) throws Exception {
+        double[] oGcj = ChinaCoord.wgsToGcj(oLonWgs, oLatWgs);
+        String origin = String.format(Locale.US, "%.6f,%.6f", oGcj[0], oGcj[1]);
+        String dest = String.format(Locale.US, "%.6f,%.6f", dLonGcj, dLatGcj);
+        String url;
+        if ("walk".equals(mode)) {
+            url = "https://restapi.amap.com/v3/direction/walking?key=" + URLEncoder.encode(key, "UTF-8")
+                    + "&origin=" + origin + "&destination=" + dest;
+        } else if ("bike".equals(mode)) {
+            url = "https://restapi.amap.com/v4/direction/bicycling?key=" + URLEncoder.encode(key, "UTF-8")
+                    + "&origin=" + origin + "&destination=" + dest;
+        } else {
+            url = "https://restapi.amap.com/v3/direction/driving?key=" + URLEncoder.encode(key, "UTF-8")
+                    + "&origin=" + origin + "&destination=" + dest + "&strategy=10&alternative_route=3&extensions=base";
+        }
+        String body = new String(httpGet(url), StandardCharsets.UTF_8);
+        JSONObject root = new JSONObject(body);
+        JSONArray paths = null;
+        if (root.has("errcode")) {
+            int ec = root.optInt("errcode", -1);
+            if (ec != 0) throw new Exception("高德骑行算路失败: " + root.optString("errmsg", "") + " (" + ec + ")");
+            JSONObject data = root.optJSONObject("data");
+            if (data != null) paths = data.optJSONArray("paths");
+        } else {
+            if (!"1".equals(root.optString("status"))) {
+                throw new Exception("高德算路失败: " + root.optString("info", "") + " (" + root.optString("infocode", "") + ")");
+            }
+            JSONObject route = root.optJSONObject("route");
+            if (route != null) paths = route.optJSONArray("paths");
+        }
+        List<RoutePlan> out = new ArrayList<>();
+        if (paths != null) {
+            for (int i = 0; i < paths.length() && out.size() < 3; i++) {
+                JSONObject p = paths.optJSONObject(i);
+                if (p == null) continue;
+                out.add(parseRestPath(p, mode, oLonWgs, oLatWgs, dLonGcj, dLatGcj, destLabel));
+            }
+        }
+        if (out.isEmpty()) throw new Exception("REST 未返回可用多候选路线");
+        return out;
+    }
+
+    /** 周边搜索（StopWatch FAVORITES & POI 加油站/服务区/维修/洗手间）：按距离返回附近 POI，坐标为 GCJ-02 */
+    public static List<Poi> searchPoiAround(String key, String keyword, double lonGcj, double latGcj, int limit) throws Exception {
+        List<Poi> out = new ArrayList<>();
+        if (key == null || key.trim().length() == 0) return out;
+        String loc = String.format(Locale.US, "%.6f,%.6f", lonGcj, latGcj);
+        String u = "https://restapi.amap.com/v3/place/around?key=" + URLEncoder.encode(key.trim(), "UTF-8")
+                + "&location=" + loc + "&keywords=" + URLEncoder.encode(keyword, "UTF-8")
+                + "&radius=5000&offset=" + Math.min(20, Math.max(4, limit * 2)) + "&page=1&extensions=base&sortrule=distance";
+        String body = new String(httpGet(u), StandardCharsets.UTF_8);
+        JSONObject root = new JSONObject(body);
+        if (!"1".equals(root.optString("status"))) {
+            throw new Exception("高德周边搜索失败: " + root.optString("info") + " (" + root.optString("infocode") + ")");
+        }
+        JSONArray arr = root.optJSONArray("pois");
+        if (arr != null) {
+            for (int i = 0; i < arr.length() && out.size() < limit; i++) {
+                JSONObject o = arr.optJSONObject(i);
+                if (o == null) continue;
+                String[] parts = o.optString("location", "").split(",");
+                if (parts.length != 2) continue;
+                try {
+                    Poi p = new Poi();
+                    p.name = o.optString("name", "");
+                    p.addr = safeStr(o, "address") + (o.optString("distance", "").length() > 0 ? "（" + o.optString("distance") + "米）" : "");
+                    p.lonGcj = Double.parseDouble(parts[0]);
+                    p.latGcj = Double.parseDouble(parts[1]);
+                    out.add(p);
+                } catch (Exception ignored) {}
+            }
+        }
+        return out;
     }
 
     /**

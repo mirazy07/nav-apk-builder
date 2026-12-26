@@ -10,12 +10,49 @@ android {
         applicationId "com.mirazy.navbridge"
         minSdk 24
         targetSdk 34
-        versionCode 41
-        versionName "3.11"
+        versionCode 42
+        versionName "3.12"
+        ndk { abiFilters 'arm64-v8a' }
+    }
+
+    // 固定签名证书：彻底根治以往云端每次临时 debug 证书导致「签名冲突装不上、版本停留 3.8」的问题
+    // 高德 Android Key 固定绑定：包名 com.mirazy.navbridge + SHA1 70:5B:36:F8:B4:3C:1C:61:6E:01:46:DF:61:8B:D0:8F:D8:D0:56:48
+    signingConfigs {
+        release {
+            storeFile file("../navbridge-release.p12")
+            storePassword "NavBridge2026Fix"
+            keyAlias "navkey"
+            keyPassword "NavBridge2026Fix"
+            storeType "PKCS12"
+        }
+    }
+
+    buildTypes {
+        debug {
+            signingConfig signingConfigs.release
+            minifyEnabled false
+        }
+        release {
+            signingConfig signingConfigs.release
+            minifyEnabled false
+        }
+    }
+
+    packagingOptions {
+        jniLibs.useLegacyPackaging = true
     }
 
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_1_8
         targetCompatibility JavaVersion.VERSION_1_8
     }
+
+    lintOptions {
+        checkReleaseBuilds false
+        abortOnError false
+    }
+}
+
+dependencies {
+    implementation 'com.amap.api:navi-3dmap-location-search:10.1.600_3dmap10.1.600_loc6.5.1_sea9.7.4'
 }
