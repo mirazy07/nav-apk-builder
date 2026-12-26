@@ -2,8 +2,16 @@ package com.mirazy.navbridge;
 
 /** 跨服务共享的最新状态（内存 volatile） */
 public class NavStore {
-    public static final String APP_VER = "3.8";
+    public static final String APP_VER = "3.11"; // 仅供内部日志识别，界面不展示版本号
     public static volatile String weatherSummary = "尚未拉取天气（默认 Open-Meteo 免 Key）";
+
+    // 高德通知监听诊断（供 APP 自检面板与镜像推送判断真实状态）
+    public static volatile boolean listenerConnected = false;
+    public static volatile long listenerConnectedTs = 0L;
+    public static volatile boolean amapNotifPresent = false;
+    public static volatile String mirrorDiag = "尚未抓取到地图导航通知";
+    public static volatile String mirrorRaw = "";
+    public static volatile int mirrorParseCount = 0;
     public static volatile String mapPreviewMsg = "尚未推送多边形地图预览";
 
     // 保留兼容字段（旧解析类引用，v2.0 主流程不依赖通知）

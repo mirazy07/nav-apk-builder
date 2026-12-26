@@ -574,11 +574,12 @@ public class MvtMap {
         java.util.Collections.sort(waters, cmp);
         java.util.Collections.sort(parks, cmp);
         java.util.Collections.sort(blds, cmp);
+        // 3D 立体楼块优先下发：BLE packAreas 上限 38 条，建筑放最前确保不被水系/街区挤掉
         List<Item> chosen = new ArrayList<>();
-        for (int i = 0; i < blocks.size() && i < 8; i++) chosen.add(blocks.get(i));
-        for (int i = 0; i < waters.size() && i < 8; i++) chosen.add(waters.get(i));
-        for (int i = 0; i < parks.size() && i < 10; i++) chosen.add(parks.get(i));
-        for (int i = 0; i < blds.size() && i < 12; i++) chosen.add(blds.get(i));
+        for (int i = 0; i < blds.size() && i < 22; i++) chosen.add(blds.get(i));
+        for (int i = 0; i < waters.size() && i < 6; i++) chosen.add(waters.get(i));
+        for (int i = 0; i < parks.size() && i < 5; i++) chosen.add(parks.get(i));
+        for (int i = 0; i < blocks.size() && i < 5; i++) chosen.add(blocks.get(i));
 
         for (Item it : chosen) {
             try {

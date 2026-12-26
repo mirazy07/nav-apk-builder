@@ -1,66 +1,246 @@
 package com.mirazy.navbridge;
 
+import android.app.Notification;
+import android.app.NotificationManager;
+import android.content.ComponentName;
+import android.content.Context;
 import android.os.Bundle;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
-import android.app.Notification;
+
+import java.util.HashSet;
+import java.util.Set;
 
 public class NavNotificationListener extends NotificationListenerService {
+    private static volatile NavNotificationListener sInstance = null;
+
+    public static boolean isServiceConnected() {
+        return sInstance != null && NavStore.listenerConnected;
+    }
+
+    /** 开启镜像/自检时调用：服务未绑定则 requestRebind，已绑定则立即回扫当前所有活跃通知 */
+    public static boolean rebindAndScan(Context ctx) {
+        try {
+            ComponentName cn = new ComponentName(ctx, NavNotificationListener.class);
+            if (sInstance == null) {
+                try { requestRebind(cn); } catch (Throwable ignored) {}
+                return false;
+            }
+            sInstance.scanActiveNow();
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** 主动拉取当前高德/百度/腾讯地图是否还有导航中通知（避免固定15秒无文本刷新就把副屏踢回主页） */
+    public static boolean pollAmapNotifPresent() {
+        try {
+            if (sInstance == null) return NavStore.amapNotifPresent;
+            sInstance.scanActiveNow();
+            return NavStore.amapNotifPresent;
+        } catch (Throwable t) {
+            return NavStore.amapNotifPresent;
+        }
+    }
+
+    @Override
+    public void onListenerConnected() {
+        super.onListenerConnected();
+        sInstance = this;
+        NavStore.listenerConnected = true;
+        NavStore.listenerConnectedTs = System.currentTimeMillis();
+        scanActiveNow();
+    }
+
+    @Override
+    public void onListenerDisconnected() {
+        super.onListenerDisconnected();
+        NavStore.listenerConnected = false;
+        try {
+            requestRebind(new ComponentName(this, NavNotificationListener.class));
+        } catch (Throwable ignored) {}
+    }
+
+    @Override
+    public void onDestroy() {
+        NavStore.listenerConnected = false;
+        if (sInstance == this) sInstance = null;
+        super.onDestroy();
+    }
+
+    public void scanActiveNow() {
+        boolean amapAlive = false;
+        try {
+            StatusBarNotification[] arr = getActiveNotifications();
+            if (arr != null) {
+                for (StatusBarNotification sbn : arr) {
+                    if (sbn == null) continue;
+                    String pkg = sbn.getPackageName();
+                    boolean mapPkg = pkg != null && (pkg.contains("autonavi") || pkg.contains("amap")
+                            || pkg.contains("BaiduMap") || pkg.contains("tencent.map"));
+                    if (!mapPkg) continue;
+                    String t = extractAllText(sbn.getNotification(), false);
+                    if (NavParser.isNavigationText(t)) amapAlive = true;
+                    onNotificationPosted(sbn);
+                }
+            }
+        } catch (Throwable ignored) {}
+        NavStore.amapNotifPresent = amapAlive;
+    }
+
+    @Override
+    public void onNotificationRemoved(StatusBarNotification sbn) {
+        try {
+            String pkg = sbn != null ? sbn.getPackageName() : "";
+            if (pkg != null && pkg.contains("autonavi")) {
+                // 稍后复核一次，排除高德内部刷新通知导致的瞬时移除
+                scanActiveNow();
+            }
+        } catch (Throwable ignored) {}
+    }
 
     @Override
     public void onNotificationPosted(StatusBarNotification sbn) {
         try {
+            if (sbn == null) return;
             captureMediaExtras(sbn);
             String pkg = sbn.getPackageName();
-            boolean knownMap = pkg.contains("autonavi") || pkg.contains("BaiduMap") || pkg.contains("baidu") || pkg.contains("tencent.map");
-            Notification n = sbn.getNotification();
-            Bundle ex = n.extras;
-            StringBuilder sb = new StringBuilder();
-            appendExtra(ex, Notification.EXTRA_TITLE, sb);
-            appendExtra(ex, Notification.EXTRA_TEXT, sb);
-            appendExtra(ex, Notification.EXTRA_BIG_TEXT, sb);
-            appendExtra(ex, Notification.EXTRA_SUB_TEXT, sb);
-            appendExtra(ex, Notification.EXTRA_INFO_TEXT, sb);
-            appendExtra(ex, Notification.EXTRA_SUMMARY_TEXT, sb);
-            CharSequence[] lines = ex.getCharSequenceArray(Notification.EXTRA_TEXT_LINES);
-            if (lines != null) {
-                for (CharSequence cs : lines) {
-                    if (cs != null) sb.append(" | ").append(cs);
-                }
-            }
-            // 自定义 RemoteViews 布局通知兜底：把内部 TextView 文字也抓出来
-            StringBuilder rvSb = new StringBuilder();
-            if (n.contentView != null) {
-                try {
-                    android.widget.FrameLayout tmp = new android.widget.FrameLayout(this);
-                    android.view.View inflated = n.contentView.apply(this, tmp);
-                    collectViewText(inflated, rvSb);
-                } catch (Throwable ignored) {}
-            }
-            if (rvSb.length() > 0) {
-                if (sb.length() > 0) sb.append(" | ");
-                sb.append(rvSb);
-            }
-
-            String text = sb.toString();
+            if (pkg == null) return;
+            boolean knownMap = pkg.contains("autonavi") || pkg.contains("amap") || pkg.contains("BaiduMap") || pkg.contains("baidu") || pkg.contains("tencent.map");
+            String text = extractAllText(sbn.getNotification(), true);
             if (text.length() == 0) return;
 
-            if (!knownMap && !NavParser.isNavigationText(text)) return;
-            NavStore.lastAnyNotifTs = System.currentTimeMillis();
-
-            if (NavParser.isNavigationText(text)) {
-                NavParser.Result r = NavParser.parse(pkg, text);
-                if (r != null && (NavParser.isNavigationText(text))) {
+            if (knownMap) {
+                NavStore.lastAnyNotifTs = System.currentTimeMillis();
+                boolean navText = NavParser.isNavigationText(text);
+                NavParser.Result r = navText ? NavParser.parse(pkg, text) : null;
+                String prevRaw = NavStore.mirrorRaw;
+                if (navText && r != null) {
                     NavStore.latestNav = r;
-                    NavStore.lastNotifSummary = appLabel(pkg) + "通知 → 解析：" + turnCn(r.turn) + " " + r.dist + "米"
-                            + (r.road.length() > 0 ? " / " + r.road : "") + (r.eta.length() > 0 ? " / 预计" + r.eta : "")
-                            + "\n原文：" + r.raw;
+                    NavStore.mirrorParseCount++;
+                    NavStore.amapNotifPresent = true;
+                    NavStore.mirrorRaw = r.raw;
+                    NavStore.mirrorDiag = "解析成功：" + turnCn(r.turn) + (r.distKnown ? " " + r.dist + "米" : "（距离未读出）")
+                            + (r.road.length() > 0 ? " · " + r.road : "")
+                            + (r.eta.length() > 0 ? " · 预计" + r.eta : "");
+                    NavStore.lastNotifSummary = appLabel(pkg) + " → " + turnCn(r.turn)
+                            + (r.distKnown ? " " + r.dist + "米" : "") + "\n原文：" + r.raw;
+                } else {
+                    // 未识别为导航（可能是启动页/推荐/普通消息），如实记录原文供自检面板展示
+                    String shortTxt = text.length() > 110 ? text.substring(0, 110) : text;
+                    NavStore.mirrorRaw = shortTxt;
+                    NavStore.mirrorDiag = "收到" + appLabel(pkg) + "通知但未解析出转向/距离"
+                            + (navText ? "（缺少转向或距离证据）" : "（非导航转向文本）") + "：" + shortTxt;
+                    NavStore.lastNotifSummary = NavStore.mirrorDiag;
+                    // 避免同一条非导航通知高频重复刷屏
+                    if (prevRaw != null && prevRaw.equals(shortTxt)) return;
                 }
-            } else if (knownMap) {
-                NavStore.lastNotifSummary = appLabel(pkg) + "通知（非转向内容）：" + (text.length() > 80 ? text.substring(0, 80) : text);
             }
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            NavStore.mirrorDiag = "通知解析异常：" + t.getClass().getSimpleName();
         }
+    }
+
+    private String extractAllText(Notification n, boolean dedupe) {
+        Bundle ex = n.extras;
+        StringBuilder sb = new StringBuilder();
+        Set<String> seen = dedupe ? new HashSet<String>() : null;
+        appendExtra(ex, Notification.EXTRA_TITLE, sb, seen);
+        appendExtra(ex, Notification.EXTRA_TEXT, sb, seen);
+        appendExtra(ex, Notification.EXTRA_BIG_TEXT, sb, seen);
+        appendExtra(ex, Notification.EXTRA_SUB_TEXT, sb, seen);
+        appendExtra(ex, Notification.EXTRA_INFO_TEXT, sb, seen);
+        appendExtra(ex, Notification.EXTRA_SUMMARY_TEXT, sb, seen);
+        CharSequence[] lines = ex.getCharSequenceArray(Notification.EXTRA_TEXT_LINES);
+        if (lines != null) {
+            for (CharSequence cs : lines) {
+                if (cs != null) appendUnique(cs.toString(), sb, seen);
+            }
+        }
+        // 1) 自定义 RemoteViews：bigContentView 优先，再 contentView，再用 recoverBuilder 兜底
+        StringBuilder rvSb = new StringBuilder();
+        if (n.bigContentView != null) applyRemoteViews(n.bigContentView, rvSb, seen);
+        if (n.contentView != null) applyRemoteViews(n.contentView, rvSb, seen);
+        if (rvSb.length() == 0) {
+            try {
+                Notification rebuilt = Notification.Builder.recoverBuilder(this, n).build();
+                if (rebuilt.bigContentView != null) applyRemoteViews(rebuilt.bigContentView, rvSb, seen);
+                if (rebuilt.contentView != null) applyRemoteViews(rebuilt.contentView, rvSb, seen);
+            } catch (Throwable ignored) {}
+        }
+        if (rvSb.length() > 0) {
+            if (sb.length() > 0) sb.append(" | ");
+            sb.append(rvSb);
+        }
+        return sb.toString().trim();
+    }
+
+    private void applyRemoteViews(android.widget.RemoteViews rv, StringBuilder out, Set<String> seen) {
+        try {
+            android.widget.FrameLayout parent = new android.widget.FrameLayout(this);
+            android.view.View inflated = rv.apply(this, parent);
+            collectViewText(this, inflated, out, seen, 0);
+        } catch (Throwable ignored) {}
+    }
+
+    private static void collectViewText(Context ctx, android.view.View v, StringBuilder sb, Set<String> seen, int depth) {
+        if (v == null || depth > 12) return;
+        String tag = null;
+        try {
+            if (v.getId() != android.view.View.NO_ID && v.getId() != 0) {
+                String entry = v.getResources().getResourceEntryName(v.getId());
+                if (entry != null && entry.length() > 0) tag = entry;
+            }
+        } catch (Throwable ignored) {}
+        CharSequence cd = null;
+        try { cd = v.getContentDescription(); } catch (Throwable ignored) {}
+
+        if (v instanceof android.widget.TextView) {
+            CharSequence t = ((android.widget.TextView) v).getText();
+            String s = t != null ? t.toString().trim() : "";
+            if (s.length() > 0) appendTagged(tag, s, sb, seen);
+        } else if (v instanceof android.widget.ImageView || (cd != null && cd.length() > 0)) {
+            // 高德转向箭头常为 ImageView：contentDescription 或资源名含 left/right/turn
+            String desc = cd != null ? cd.toString().trim() : "";
+            String tagLow = tag != null ? tag.toLowerCase() : "";
+            if ((tagLow.matches(".*(turn|left|right|uturn|icon|navi|dir|arrow|maneuver).*") && tag != null)) {
+                appendTagged(null, "[" + tag + "]", sb, null);
+            } else if (desc.length() > 0 && desc.length() < 40) {
+                appendTagged(tag, desc, sb, seen);
+            }
+        }
+        if (v instanceof android.view.ViewGroup) {
+            android.view.ViewGroup g = (android.view.ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) collectViewText(ctx, g.getChildAt(i), sb, seen, depth + 1);
+        }
+    }
+
+    private static void appendTagged(String tag, String s, StringBuilder sb, Set<String> seen) {
+        if (s == null || s.length() == 0) return;
+        String key = (tag != null ? "[" + tag + "]" : "") + s;
+        if (seen != null && !seen.add(key)) return;
+        if (sb.length() > 0) sb.append(" | ");
+        sb.append(key);
+    }
+
+    private static void appendUnique(String s, StringBuilder sb, Set<String> seen) {
+        if (s == null) return;
+        String t = s.trim();
+        if (t.length() == 0) return;
+        if (seen != null && !seen.add(t)) return;
+        if (sb.length() > 0) sb.append(" | ");
+        sb.append(t);
+    }
+
+    private static void appendExtra(Bundle ex, String key, StringBuilder sb, Set<String> seen) {
+        if (ex == null) return;
+        CharSequence cs = ex.getCharSequence(key);
+        if (cs == null) {
+            Object o = ex.get(key);
+            if (o instanceof String) cs = (String) o;
+        }
+        if (cs != null) appendUnique(cs.toString(), sb, seen);
     }
 
     /** 媒体通知兜底：抓通知栏封面大图与逐句歌词行（仅同一包名正在播放时生效） */
@@ -111,6 +291,7 @@ public class NavNotificationListener extends NotificationListenerService {
     }
 
     private static void addLine(Bundle ex, String key, java.util.List<String> out) {
+        if (ex == null) return;
         CharSequence cs = ex.getCharSequence(key);
         if (cs == null) {
             Object o = ex.get(key);
@@ -123,35 +304,6 @@ public class NavNotificationListener extends NotificationListenerService {
         if (s == null) return;
         String t = s.trim();
         if (t.length() >= 2 && t.length() <= 120) out.add(t);
-    }
-
-    private static void collectViewText(android.view.View v, StringBuilder sb) {
-        if (v == null) return;
-        if (v instanceof android.widget.TextView) {
-            CharSequence t = ((android.widget.TextView) v).getText();
-            if (t != null && t.length() > 0) {
-                if (sb.length() > 0) sb.append(" ");
-                sb.append(t);
-            }
-        } else if (v instanceof android.view.ViewGroup) {
-            android.view.ViewGroup g = (android.view.ViewGroup) v;
-            for (int i = 0; i < g.getChildCount(); i++) collectViewText(g.getChildAt(i), sb);
-        }
-    }
-
-    private static void appendExtra(Bundle ex, String key, StringBuilder sb) {
-        CharSequence cs = ex.getCharSequence(key);
-        if (cs == null) {
-            Object o = ex.get(key);
-            if (o instanceof String) cs = (String) o;
-        }
-        if (cs != null) {
-            String s = cs.toString().trim();
-            if (s.length() > 0) {
-                if (sb.length() > 0) sb.append(" | ");
-                sb.append(s);
-            }
-        }
     }
 
     private static String appLabel(String pkg) {

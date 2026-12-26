@@ -356,21 +356,34 @@ public class BridgeService extends Service {
     private static volatile JSONArray g_roadsCache = new JSONArray();
 
     private boolean mirrorStopSent = false;
-    private boolean mirrorMapCleared = false;
+    private long lastMirrorPollMs = 0L;
 
-    // 高德 App 通知镜像模式（借鉴 navHUD）：直接在高德 App 里导航，通知栏实时映射到副屏小卡与细条
+    // 高德 App 通知镜像模式：直接在高德 App 里导航，通知栏实时映射到副屏，并同步下发周边真实道路/建筑供3D地图
     private void tickMirrorPush(long now) {
-        NavParser.Result nr = NavStore.latestNav;
-        if (nr != null && now - nr.ts < 15000L) {
-            if (!mirrorMapCleared) {
-                mirrorMapCleared = true;
-                if ("ble".equals(transport) && bleClient != null && bleClient.isReady()) {
-                    try { bleClient.sendRoute(BleProtocol.packRoute(new int[0], 0, NavStore.hdg, 2.2f)); } catch (Throwable ignored) {}
-                    try { bleClient.sendMapScene(new byte[]{1, 0}); } catch (Throwable ignored) {}
+        if (now - lastMirrorPollMs >= 3000L) {
+            lastMirrorPollMs = now;
+            try { NavNotificationListener.pollAmapNotifPresent(); } catch (Throwable ignored) {}
+        }
+        // 镜像模式同样维护周边道路与多边形（3D 楼块依赖 kind=3 建筑多边形）
+        if (NavStore.hasGps && (tickCounter == 1 || tickCounter % 5 == 0)) {
+            final double rLat = NavStore.lat, rLon = NavStore.lon;
+            netExec.submit(new Runnable() {
+                @Override public void run() {
+                    try {
+                        float m = curMpp();
+                        g_roadsCache = MvtMap.getInstance().buildRoadsJson(rLat, rLon, m);
+                        g_areasCache = MvtMap.getInstance().buildAreasJson(rLat, rLon, m);
+                    } catch (Throwable ignored) {}
                 }
-            }
+            });
+        }
+
+        NavParser.Result nr = NavStore.latestNav;
+        long age = nr != null ? (now - nr.ts) : Long.MAX_VALUE;
+        long freshWindow = NavStore.amapNotifPresent ? 120000L : 60000L;
+        if (nr != null && age < freshWindow) {
             String mturn = nr.turn != null ? nr.turn : "straight";
-            int mdist = Math.max(0, nr.dist);
+            int mdist = nr.distKnown ? Math.max(0, nr.dist) : 0;
             String mroad = nr.road != null ? nr.road : "";
             float mhdg = NavStore.hdg;
             int eh = -1, em = 0;
@@ -386,6 +399,7 @@ public class BridgeService extends Service {
             smoothRemM = 0; smoothRemS = 0; smoothProgress = 0;
             mirrorStopSent = false;
 
+            JSONArray roadsNow = g_roadsCache != null ? g_roadsCache : new JSONArray();
             if ("ble".equals(transport)) {
                 if (bleClient != null && bleClient.isReady()) {
                     byte[] snap = BleProtocol.packSnapshotEx(mturn, mdist,
@@ -393,21 +407,26 @@ public class BridgeService extends Service {
                             (int) Math.round(tempC), hasTemp, mhdg, curMpp(), mroad, false,
                             0, 0, 0, Math.max(0, eh), Math.max(0, em));
                     bleClient.sendSnapshot(snap);
+                    if (tickCounter % 3 == 0) {
+                        try { bleClient.sendMapScene(BleProtocol.packMapScene(roadsNow)); } catch (Throwable ignored) {}
+                    }
+                    if (tickCounter % 6 == 0) {
+                        try { bleClient.sendAreas(BleProtocol.packAreas(g_areasCache)); } catch (Throwable ignored) {}
+                    }
                     NavStore.pushOk++;
-                    NavStore.lastPushMsg = "高德App同步推送中 · 成功 " + NavStore.pushOk;
+                    NavStore.lastPushMsg = "高德App同步推送中（含周边3D地图） · 成功 " + NavStore.pushOk;
                 } else {
-                    NavStore.lastPushMsg = "已收到高德通知 · 等待副屏 BLE 连接";
+                    NavStore.lastPushMsg = "已收到高德通知 · 等待副屏 BLE 连接（可点扫描连接）";
                 }
             } else {
-                pushWifi(mturn, mdist, mroad, nr.eta != null ? nr.eta : "", mhdg, new int[0], 0, new JSONArray(), now);
+                pushWifi(mturn, mdist, mroad, nr.eta != null ? nr.eta : "", mhdg, new int[0], 0, roadsNow, now);
             }
-            NavStore.navSummary = "高德App同步：" + turnCn(mturn) + " " + mdist + "米"
+            NavStore.navSummary = "高德App同步：" + turnCn(mturn) + (nr.distKnown ? " " + mdist + "米" : "")
                     + (mroad.length() > 0 ? " · " + mroad : "")
                     + (nr.eta != null && nr.eta.length() > 0 ? " · 预计" + nr.eta : "");
         } else if (!mirrorStopSent) {
             mirrorStopSent = true;
             smoothValid = false;
-            mirrorMapCleared = false;
             if ("ble".equals(transport)) {
                 if (bleClient != null && bleClient.isReady()) {
                     bleClient.sendSnapshot(BleProtocol.packSnapshot("straight", 0, 0, (int) Math.round(NavStore.alt),
@@ -416,7 +435,7 @@ public class BridgeService extends Service {
             } else {
                 postWifiStop();
             }
-            NavStore.navSummary = "高德App同步已开启：请直接在「高德地图」App 里开始导航，副屏会自动跟随（通知消失 15 秒自动回主页）";
+            NavStore.navSummary = "高德App同步已开启：请在高德地图里开始导航（60秒无新转向通知自动回主页）";
         }
     }
 

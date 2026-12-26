@@ -56,6 +56,8 @@ public class MainActivity extends Activity {
     private LinearLayout poisBox;
     private TextView statusText, selectedPoiText;
     private Button btnBle, btnWifi, btnBike, btnCar, btnWalk, btnMotor, btnMirror;
+    private TextView mirrorDiagText;
+    private UiKit.MarioDashView marioDash;
 
     private String mode = "car";
     private LinearLayout root0, root1, root2, cDev;
@@ -97,9 +99,11 @@ public class MainActivity extends Activity {
         NavStore.mirrorAmapEnabled = sp.getBoolean("mirror_amap", false);
 
         // StopWatch 风格固定底部三 Tab 壳：上方 3 个独立 ScrollView 保留各自滚动位置，下方固定三 Tab 栏
+        FrameLayout worldRoot = new FrameLayout(this);
+        worldRoot.addView(new UiKit.MarioBgView(this), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         LinearLayout shell = new LinearLayout(this);
         shell.setOrientation(LinearLayout.VERTICAL);
-        shell.setBackgroundColor(UiKit.BG);
+        shell.setBackgroundColor(Color.TRANSPARENT);
         FrameLayout pageBox = new FrameLayout(this);
         shell.addView(pageBox, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
 
@@ -110,15 +114,15 @@ public class MainActivity extends Activity {
         sv2.setVisibility(View.GONE);
 
         View hair = new View(this);
-        hair.setBackgroundColor(0xFF1A2536);
-        shell.addView(hair, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+        hair.setBackgroundColor(0xFF43B01B);
+        shell.addView(hair, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3)));
 
         LinearLayout tabBar = new LinearLayout(this);
         tabBar.setOrientation(LinearLayout.HORIZONTAL);
         tabBar.setGravity(Gravity.CENTER_VERTICAL);
-        tabBar.setBackgroundColor(0xFF0A0F18);
-        tabBar.setPadding(dp(10), dp(7), dp(10), dp(9));
-        String[] tabNames = {"导航", "副屏设置", "导航设置"};
+        tabBar.setBackgroundColor(0xFF2A1608);
+        tabBar.setPadding(dp(10), dp(7), dp(10), dp(10));
+        String[] tabNames = {"闯关导航", "副屏道具", "高德与地图"};
         for (int ti = 0; ti < 3; ti++) {
             final int idx = ti;
             LinearLayout pill = new LinearLayout(this);
@@ -148,49 +152,68 @@ public class MainActivity extends Activity {
             });
         }
         shell.addView(tabBar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        setContentView(shell);
+        worldRoot.addView(shell, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        setContentView(worldRoot);
+        try {
+            getWindow().setStatusBarColor(0xFFB51E1A);
+            getWindow().setNavigationBarColor(0xFF2A1608);
+        } catch (Throwable ignored) {}
 
         LinearLayout root = root0;
 
-        // 顶部曜石黑微光头图（呼应副屏 on_glow_bg_draw）
+        // 顶部超级马里奥场景头图（红帽横幅 + 右侧水管/问号砖/金币，绝不显示版本号）
+        FrameLayout headerBox = new FrameLayout(this);
+        headerBox.setMinimumHeight(dp(156));
+        headerBox.setPadding(dp(16), dp(14), dp(16), dp(16));
+        LinearLayout.LayoutParams hblp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hblp.leftMargin = dp(2); hblp.rightMargin = dp(4); hblp.bottomMargin = dp(4);
+        headerBox.setLayoutParams(hblp);
+        root.addView(headerBox);
+        UiKit.MarioHeaderView headerArt = new UiKit.MarioHeaderView(this);
+        headerBox.addView(headerArt, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable glow = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{0xFF122844, UiKit.BG});
-        glow.setGradientType(GradientDrawable.RADIAL_GRADIENT);
-        glow.setGradientRadius(dp(240));
-        glow.setGradientCenter(0.22f, 0.05f);
-        header.setBackground(glow);
-        header.setPadding(dp(16), dp(18), dp(16), dp(16));
-        root.addView(header);
+        FrameLayout.LayoutParams hlp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hlp.rightMargin = dp(140);
+        headerBox.addView(header, hlp);
+
+        TextView badgeM = new TextView(this);
+        badgeM.setText("★ 超级马里奥 ★");
+        badgeM.setTextSize(12);
+        badgeM.setTypeface(UiKit.font(true));
+        badgeM.setTextColor(UiKit.COIN_GOLD);
+        header.addView(badgeM);
 
         TextView title = new TextView(this);
-        title.setText("副屏导航 v" + NavStore.APP_VER);
-        title.setTextSize(24);
+        title.setText("副屏导航舱");
+        title.setTextSize(25);
         title.setTypeface(UiKit.font(true));
-        title.setTextColor(UiKit.TEXT_HI);
+        title.setTextColor(Color.WHITE);
+        title.setShadowLayer(3, 2, 2, 0xFF5A1108);
         header.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText("曜石黑毛玻璃副屏 · 彩色矢量地图 · 三页天气 · 音乐显示与遥控");
-        sub.setTextSize(12);
+        sub.setText("高德同步 · 3D立体地图 · AI用量");
+        sub.setTextSize(11.5f);
         sub.setTypeface(UiKit.font(false));
-        sub.setTextColor(UiKit.TEXT_MID);
-        sub.setPadding(0, dp(6), 0, 0);
+        sub.setTextColor(0xFFFFE8B3);
+        sub.setPadding(0, dp(4), 0, 0);
         attachDevTap(sub);
         header.addView(sub);
 
         wHeaderChip = new TextView(this);
-        wHeaderChip.setText("  实时天气同步中…  ");
-        wHeaderChip.setTextSize(13);
+        wHeaderChip.setText("  天气同步中…  ");
+        wHeaderChip.setTextSize(12);
         wHeaderChip.setTypeface(UiKit.font(true));
-        wHeaderChip.setTextColor(UiKit.ICE);
-        wHeaderChip.setBackground(UiKit.shape(0xE6142838, UiKit.ACCENT, dp(16)));
-        wHeaderChip.setPadding(dp(12), dp(7), dp(12), dp(7));
+        wHeaderChip.setTextColor(UiKit.TEXT_HI);
+        wHeaderChip.setBackground(UiKit.shapeStroke(UiKit.COIN_GOLD, UiKit.INK_BORDER, dp(8), 2));
+        wHeaderChip.setPadding(dp(8), dp(4), dp(8), dp(4));
         LinearLayout.LayoutParams wclp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        wclp.topMargin = dp(10);
+        wclp.topMargin = dp(8);
+        wclp.rightMargin = dp(4);
         header.addView(wHeaderChip, wclp);
-        UiKit.enter(header, 0);
+        UiKit.enter(headerBox, 0);
 
         // ① 通道与副屏连接
         LinearLayout c1 = UiKit.card(this, root, "连接副屏 · 默认蓝牙直推", 1);
@@ -247,6 +270,12 @@ public class MainActivity extends Activity {
         bPing.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { pingBoardStatus(); }
         });
+
+        // 金币仪表盘：四宫格像素徽章实时展示副屏通道 / GPS / 高德监听 / 推送帧数
+        LinearLayout cDash = UiKit.card(this, root, "金币仪表 · 实时状态面板", 2);
+        marioDash = new UiKit.MarioDashView(this);
+        cDash.addView(marioDash);
+        cDash.addView(UiKit.hint(this, "金币提示：第一次使用请依次点「扫描并连接副屏蓝牙」→「开始导航」；想直接镜像高德 App 导航就开启下方的「高德App同步」。"));
 
         // ② 高德 Key（归入「导航设置」Tab）
         root = root2;
@@ -305,6 +334,54 @@ public class MainActivity extends Activity {
             @Override public void onClick(View v) { setMirrorAmap(!NavStore.mirrorAmapEnabled); }
         });
 
+        // 高德 App 同步「补给站」自检面板：四步状态 + 一键修复 + 离线格式自检
+        LinearLayout mirrorBox = new LinearLayout(this);
+        mirrorBox.setOrientation(LinearLayout.VERTICAL);
+        mirrorBox.setBackground(UiKit.shapeStroke(0xFFFFFBEB, UiKit.BORDER, dp(8), 2));
+        mirrorBox.setPadding(dp(10), dp(8), dp(10), dp(8));
+        LinearLayout.LayoutParams mbl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mbl.topMargin = dp(10); mbl.rightMargin = dp(3);
+        mirrorBox.setLayoutParams(mbl);
+        c3.addView(mirrorBox);
+
+        mirrorDiagText = new TextView(this);
+        mirrorDiagText.setTextSize(11.5f);
+        mirrorDiagText.setTypeface(UiKit.font(false));
+        mirrorDiagText.setTextColor(UiKit.TEXT_HI);
+        mirrorDiagText.setLineSpacing(0, 1.3f);
+        mirrorBox.addView(mirrorDiagText);
+
+        LinearLayout mrRow1 = new LinearLayout(this);
+        Button bFixMirror = mkBtn("一键修复同步", UiKit.GREEN, 13);
+        Button bReadNow = mkBtn("读取当前高德通知", UiKit.GLASS, 13);
+        mrRow1.addView(bFixMirror, weightLp());
+        mrRow1.addView(bReadNow, weightLp());
+        mirrorBox.addView(mrRow1);
+        bFixMirror.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { repairMirrorSync(); }
+        });
+        bReadNow.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                boolean conn = NavNotificationListener.rebindAndScan(MainActivity.this);
+                NavStore.amapNotifPresent = NavNotificationListener.pollAmapNotifPresent();
+                refreshStatus();
+                toast((conn ? "监听服务在线：" : "已请求系统重新绑定监听服务：") + NavStore.mirrorDiag);
+            }
+        });
+        Button bSelfTest = mkBtn("离线解析自检（9种高德格式 + 广告过滤）", UiKit.COIN_GOLD, 13);
+        bSelfTest.setLayoutParams(fullLp());
+        mirrorBox.addView(bSelfTest);
+        bSelfTest.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                String rep = NavParser.selfTestReport();
+                new AlertDialog.Builder(MainActivity.this)
+                        .setTitle("? 高德通知解析自检")
+                        .setMessage(rep + "\n若全部通过但仍抓不到高德，请用「读取当前高德通知」看是否被系统拦截或通知未开启。")
+                        .setPositiveButton("知道了", null)
+                        .show();
+            }
+        });
+
         LinearLayout dRow = new LinearLayout(this);
         dRow.setOrientation(LinearLayout.HORIZONTAL);
         dRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -355,6 +432,24 @@ public class MainActivity extends Activity {
                 refreshMirrorBtn();
                 sendServiceAction(BridgeService.ACTION_STOP_SESSION, null, false);
                 Toast.makeText(MainActivity.this, "已结束导航，副屏退回横屏桌面", Toast.LENGTH_SHORT).show();
+            }
+        });
+
+        LinearLayout quickRow = new LinearLayout(this);
+        Button bPush3D = mkBtn("推周边3D立体地图", UiKit.ACCENT, 13);
+        Button bOpenAi = mkBtn("副屏打开AI用量监控", UiKit.GREEN, 13);
+        quickRow.addView(bPush3D, weightLp());
+        quickRow.addView(bOpenAi, weightLp());
+        c3.addView(quickRow);
+        bPush3D.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                sendServiceAction(BridgeService.ACTION_PUSH_MAP_NOW, null, true);
+                toast("正在拉取周边道路与建筑多边形（最多22栋立体楼块）推送副屏，看「离线演示」也可立即验看");
+            }
+        });
+        bOpenAi.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                openBoardHttp("/applaunch?id=5", "已请求副屏打开 AI/Agent 用量监控页（电脑需运行 8765 桥接）");
             }
         });
 
@@ -498,7 +593,7 @@ public class MainActivity extends Activity {
         statusText.setTypeface(UiKit.font(false));
         statusText.setLineSpacing(0, 1.25f);
         statusText.setTextColor(UiKit.TEXT_MID);
-        statusText.setBackground(UiKit.shape(0xFF0B1019, UiKit.BORDER, dp(12)));
+        statusText.setBackground(UiKit.shapeStroke(UiKit.CREAM_LIGHT, UiKit.BORDER, dp(8), 2));
         statusText.setPadding(dp(12), dp(12), dp(12), dp(12));
         statusText.setLayoutParams(fullLp());
         cSt.addView(statusText);
@@ -980,6 +1075,7 @@ public class MainActivity extends Activity {
         boolean hasNotif = flat != null && flat.contains(getPackageName());
         if ("ble".equals(NavStore.transport)) ensureBluetoothOn();
         sendServiceAction(BridgeService.ACTION_BEGIN_SESSION, NavStore.transport, true);
+        if (hasNotif) NavNotificationListener.rebindAndScan(this);
         if (!hasNotif) {
             toast("请勾选「副屏导航」的通知使用权（高德通知同步和音乐封面/切歌都需要）");
             try {
@@ -1249,7 +1345,7 @@ public class MainActivity extends Activity {
         }
         StringBuilder sb = new StringBuilder();
         String tr = NavStore.transport;
-        sb.append("【推送通道】").append("ble".equals(tr) ? "蓝牙 BLE 直推" : "WiFi 网络备用").append("（v").append(NavStore.APP_VER).append("）\n");
+        sb.append("【推送通道】").append("ble".equals(tr) ? "蓝牙 BLE 直推" : "WiFi 网络备用").append('\n');
         sb.append("【蓝牙状态】").append(NavStore.bleStatus);
         if (NavStore.bleConnected && System.currentTimeMillis() - NavStore.bleLastHbTs > 5000 && NavStore.bleLastHbTs > 0) {
             sb.append("（注意：5秒未收到副屏心跳）");
@@ -1300,6 +1396,69 @@ public class MainActivity extends Activity {
         sb.append("【高德接口】\n").append(NavStore.lastAmapMsg).append("\n\n");
         sb.append("【手机 GPS】\n").append(NavStore.gpsText);
         statusText.setText(sb.toString());
+        if (mirrorDiagText != null) {
+            String flat2 = android.provider.Settings.Secure.getString(getContentResolver(), "enabled_notification_listeners");
+            boolean permOk = flat2 != null && flat2.contains(getPackageName());
+            StringBuilder md = new StringBuilder();
+            md.append(permOk ? "① 通知使用权：已开启\n" : "① 通知使用权：未开启（请点下方按钮去授权）\n");
+            md.append(NavStore.listenerConnected ? "② 监听服务：已连接系统\n" : "② 监听服务：未绑定（点「一键修复同步」）\n");
+            md.append("③ 高德镜像开关：").append(NavStore.mirrorAmapEnabled ? "已开启" : "未开启").append('\n');
+            md.append("④ ").append(NavStore.mirrorDiag);
+            mirrorDiagText.setText(md.toString());
+        }
+        if (marioDash != null) marioDash.invalidate();
+    }
+
+    /** 一键修复高德 App 同步：权限检查 → requestRebind + 活跃通知回扫 → 开启镜像会话 → 推送3D地图 */
+    private void repairMirrorSync() {
+        String flat = android.provider.Settings.Secure.getString(getContentResolver(), "enabled_notification_listeners");
+        boolean permOk = flat != null && flat.contains(getPackageName());
+        if (!permOk) {
+            toast("第一步：请在列表里勾选「马里奥副屏导航与高德同步」的通知使用权");
+            openNotifAccessSettings();
+            return;
+        }
+        NavNotificationListener.rebindAndScan(this);
+        NavStore.amapNotifPresent = NavNotificationListener.pollAmapNotifPresent();
+        if (!NavStore.mirrorAmapEnabled) {
+            setMirrorAmap(true);
+        } else {
+            sendServiceAction(BridgeService.ACTION_BEGIN_SESSION, NavStore.transport, true);
+        }
+        sendServiceAction(BridgeService.ACTION_PUSH_MAP_NOW, null, true);
+        if ("ble".equals(NavStore.transport) && !NavStore.bleConnected) {
+            toast("已修复高德监听；副屏蓝牙尚未连接，正在尝试扫描 Nav35B…");
+            startBleFlow();
+        } else {
+            toast("高德同步已开启！最近状态：" + NavStore.mirrorDiag);
+        }
+        refreshStatus();
+    }
+
+    private void openBoardHttp(final String path, final String okMsg) {
+        final String raw = ipInput.getText().toString().trim().replace("http://", "").replace("https://", "");
+        final String host = raw.contains(":") ? raw : (raw + ":8080");
+        new Thread(new Runnable() {
+            @Override public void run() {
+                HttpURLConnection c = null;
+                try {
+                    c = (HttpURLConnection) new URL("http://" + host + path).openConnection(Proxy.NO_PROXY);
+                    c.setConnectTimeout(3500);
+                    c.setReadTimeout(3500);
+                    int code = c.getResponseCode();
+                    final boolean ok = (code == 200);
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() { toast(ok ? okMsg : "副屏返回 HTTP 状态异常，请确认同一 WiFi"); }
+                    });
+                } catch (Exception e) {
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() { toast("连不上副屏 WiFi（蓝牙模式下此功能需同一 WiFi）：" + e.getMessage()); }
+                    });
+                } finally {
+                    if (c != null) c.disconnect();
+                }
+            }
+        }).start();
     }
 
     @Override
@@ -1319,11 +1478,11 @@ public class MainActivity extends Activity {
 
     private void makeTabPage(FrameLayout parent, int idx) {
         ScrollView sv = new ScrollView(this);
-        sv.setBackgroundColor(UiKit.BG);
+        sv.setBackgroundColor(Color.TRANSPARENT);
         sv.setVerticalScrollBarEnabled(false);
         LinearLayout r = new LinearLayout(this);
         r.setOrientation(LinearLayout.VERTICAL);
-        r.setPadding(dp(16), dp(14), dp(16), dp(24));
+        r.setPadding(dp(12), dp(10), dp(12), dp(76));
         sv.addView(r);
         parent.addView(sv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         if (idx == 0) { sv0 = sv; root0 = r; }
@@ -1339,13 +1498,13 @@ public class MainActivity extends Activity {
         sv2.setVisibility(idx == 2 ? View.VISIBLE : View.GONE);
         for (int i = 0; i < 3; i++) {
             if (i == idx) {
-                tabPills[i].setBackground(UiKit.shape(0xFF162840, UiKit.ACCENT, dp(22)));
-                tabLabels[i].setTextColor(UiKit.ICE);
-                tabIcons[i].setColor(UiKit.ICE);
+                tabPills[i].setBackground(UiKit.shapeStroke(UiKit.PIPE_GREEN, UiKit.PIPE_DARK, dp(7), 2));
+                tabLabels[i].setTextColor(Color.WHITE);
+                tabIcons[i].setColor(Color.WHITE);
             } else {
-                tabPills[i].setBackground(UiKit.shape(Color.TRANSPARENT, Color.TRANSPARENT, dp(22)));
-                tabLabels[i].setTextColor(UiKit.TEXT_QUIET);
-                tabIcons[i].setColor(UiKit.TEXT_QUIET);
+                tabPills[i].setBackground(UiKit.shape(Color.TRANSPARENT, 0xFF2A1608, dp(7)));
+                tabLabels[i].setTextColor(0xFFFFD23F);
+                tabIcons[i].setColor(0xFFFFD23F);
             }
         }
     }
@@ -1451,8 +1610,8 @@ public class MainActivity extends Activity {
         int cur = sp.getInt("cfg_theme", -1);
         for (int i = 0; i < 8; i++) {
             if (themeCards[i] == null) continue;
-            if (i == cur) themeCards[i].setBackground(UiKit.shape(0xFF162840, UiKit.ICE, dp(14)));
-            else themeCards[i].setBackground(UiKit.shape(0xFF0B1019, UiKit.BORDER, dp(14)));
+            if (i == cur) themeCards[i].setBackground(UiKit.shapeStroke(UiKit.COIN_GOLD, UiKit.BRICK_RED, dp(8), 3));
+            else themeCards[i].setBackground(UiKit.shapeStroke(UiKit.CREAM_LIGHT, UiKit.BORDER, dp(8), 2));
         }
     }
 
@@ -1522,8 +1681,8 @@ public class MainActivity extends Activity {
                 card.setOrientation(LinearLayout.VERTICAL);
                 card.setPadding(dp(7), dp(7), dp(7), dp(7));
                 card.setClickable(true);
-                card.setBackground(UiKit.shape(idx == selTh ? 0xFF162840 : 0xFF0B1019,
-                        idx == selTh ? UiKit.ICE : UiKit.BORDER, dp(14)));
+                card.setBackground(UiKit.shapeStroke(idx == selTh ? UiKit.COIN_GOLD : UiKit.CREAM_LIGHT,
+                        idx == selTh ? UiKit.BRICK_RED : UiKit.BORDER, dp(8), 2));
                 ThemeSwatchView sw = new ThemeSwatchView(this, idx);
                 LinearLayout.LayoutParams swlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46));
                 card.addView(sw, swlp);

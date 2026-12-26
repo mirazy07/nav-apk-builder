@@ -26,21 +26,32 @@ public final class SettingWidgets {
     private SettingWidgets() {}
 
     public static TextView pageHeader(Context ctx, LinearLayout parent, String title, String subtitle) {
+        LinearLayout box = new LinearLayout(ctx);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackground(UiKit.blockBg(UiKit.CREAM, UiKit.BORDER, UiKit.dp(ctx, 10), UiKit.dp(ctx, 4), 0x664A2812));
+        box.setPadding(UiKit.dp(ctx, 14), UiKit.dp(ctx, 9), UiKit.dp(ctx, 14), UiKit.dp(ctx, 9));
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.leftMargin = UiKit.dp(ctx, 2);
+        blp.rightMargin = UiKit.dp(ctx, 4);
+        blp.bottomMargin = UiKit.dp(ctx, 4);
+        box.setLayoutParams(blp);
+
         TextView t = new TextView(ctx);
         t.setText(title);
-        t.setTextSize(24);
+        t.setTextSize(21);
         t.setTypeface(UiKit.font(true));
-        t.setTextColor(UiKit.TEXT_HI);
-        t.setPadding(0, UiKit.dp(ctx, 4), 0, 0);
-        parent.addView(t);
+        t.setTextColor(UiKit.ICE);
+        box.addView(t);
 
         TextView s = new TextView(ctx);
         s.setText(subtitle);
         s.setTextSize(11.5f);
         s.setTypeface(UiKit.font(false));
-        s.setTextColor(UiKit.TEXT_QUIET);
-        s.setPadding(0, UiKit.dp(ctx, 5), 0, UiKit.dp(ctx, 4));
-        parent.addView(s);
+        s.setTextColor(UiKit.TEXT_MID);
+        s.setPadding(0, UiKit.dp(ctx, 4), 0, 0);
+        box.addView(s);
+        parent.addView(box);
         return s;
     }
 
@@ -51,7 +62,7 @@ public final class SettingWidgets {
         t.setTextSize(12);
         t.setTypeface(UiKit.font(true));
         t.setTextColor(UiKit.ICE);
-        t.setPadding(0, UiKit.dp(ctx, 14), 0, UiKit.dp(ctx, 3));
+        t.setPadding(0, UiKit.dp(ctx, 12), 0, UiKit.dp(ctx, 3));
         parent.addView(t);
     }
 
@@ -59,11 +70,11 @@ public final class SettingWidgets {
         Context ctx = parent.getContext();
         View v = new View(ctx);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, UiKit.dp(ctx, 1));
+                ViewGroup.LayoutParams.MATCH_PARENT, UiKit.dp(ctx, 2));
         lp.topMargin = UiKit.dp(ctx, 6);
-        lp.bottomMargin = UiKit.dp(ctx, 6);
+        lp.bottomMargin = UiKit.dp(ctx, 4);
         v.setLayoutParams(lp);
-        v.setBackgroundColor(0xFF1C2636);
+        v.setBackgroundColor(0xFFE5D2A8);
         parent.addView(v);
     }
 
@@ -142,12 +153,12 @@ public final class SettingWidgets {
             float w = getWidth(), h = getHeight();
             float r = h / 2f;
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(UiKit.lerpColor(0xFF263044, UiKit.ACCENT, pos));
+            paint.setColor(UiKit.lerpColor(0xFFD8C59A, UiKit.PIPE_GREEN, pos));
             c.drawRoundRect(new RectF(0, 0, w, h), r, r, paint);
             paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(UiKit.dp(getContext(), 1));
-            paint.setColor(UiKit.lerpColor(0xFF3A475E, UiKit.ICE, pos));
-            c.drawRoundRect(new RectF(0.5f, 0.5f, w - 0.5f, h - 0.5f), r, r, paint);
+            paint.setStrokeWidth(UiKit.dp(getContext(), 2));
+            paint.setColor(UiKit.INK_BORDER);
+            c.drawRoundRect(new RectF(1f, 1f, w - 1f, h - 1f), r, r, paint);
             float cr = r - UiKit.dp(getContext(), 3);
             float cx = cr + UiKit.dp(getContext(), 3) + pos * (w - 2 * (cr + UiKit.dp(getContext(), 3)));
             paint.setStyle(Paint.Style.FILL);
@@ -189,7 +200,7 @@ public final class SettingWidgets {
             LinearLayout box = new LinearLayout(ctx);
             box.setOrientation(LinearLayout.HORIZONTAL);
             box.setPadding(UiKit.dp(ctx, 4), UiKit.dp(ctx, 4), UiKit.dp(ctx, 4), UiKit.dp(ctx, 4));
-            box.setBackground(UiKit.shape(0xFF0B1019, UiKit.BORDER, UiKit.dp(ctx, 14)));
+            box.setBackground(UiKit.shape(0xFFFFEDB8, UiKit.BORDER, UiKit.dp(ctx, 8)));
             LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             blp.topMargin = UiKit.dp(ctx, 8);
@@ -235,11 +246,11 @@ public final class SettingWidgets {
             Context ctx = items[0].getContext();
             for (int i = 0; i < items.length; i++) {
                 if (i == sel) {
-                    items[i].setBackground(UiKit.shape(UiKit.ACCENT_DARK, UiKit.ACCENT, UiKit.dp(ctx, 11)));
-                    items[i].setTextColor(UiKit.ICE);
+                    items[i].setBackground(UiKit.shapeStroke(UiKit.BRICK_RED, 0xFF5A1108, UiKit.dp(ctx, 6), 2));
+                    items[i].setTextColor(Color.WHITE);
                 } else {
                     items[i].setBackgroundColor(Color.TRANSPARENT);
-                    items[i].setTextColor(UiKit.TEXT_MID);
+                    items[i].setTextColor(UiKit.TEXT_HI);
                 }
             }
         }
@@ -297,7 +308,7 @@ public final class SettingWidgets {
                 for (int i = 0; i < 3; i++) {
                     c.drawLine(w * 0.12f, h * ys[i], w * 0.88f, h * ys[i], paint);
                 }
-                paint.setColor(UiKit.BG);
+                paint.setColor(0xFF2A1608);
                 for (int i = 0; i < 3; i++) {
                     c.drawCircle(w * knobs[i], h * ys[i], w * 0.15f, paint);
                 }
