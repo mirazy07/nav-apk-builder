@@ -16,7 +16,7 @@ android {
     }
 
     // 固定签名证书：彻底根治以往云端每次临时 debug 证书导致「签名冲突装不上、版本停留 3.8」的问题
-    // 高德 Android Key 固定绑定：包名 com.mirazy.navbridge + SHA1 70:5B:36:F8:B4:3C:1C:61:6E:01:46:DF:61:8B:D0:8F:D8:D0:56:48
+    // 高德 Android Key 固定绑定：包名 com.mirazy.navbridge + SHA1 33:B1:59:9C:CF:3E:B9:01:8E:33:E5:6C:BD:E4:FF:E3:A7:40:F8:A5
     signingConfigs {
         release {
             storeFile file("../navbridge-release.p12")

@@ -20,7 +20,7 @@ import java.security.MessageDigest;
  */
 public final class Keys {
     public static final String FIXED_PKG = "com.mirazy.navbridge";
-    public static final String EXPECTED_SHA1 = "70:5B:36:F8:B4:3C:1C:61:6E:01:46:DF:61:8B:D0:8F:D8:D0:56:48";
+    public static final String EXPECTED_SHA1 = "33:B1:59:9C:CF:3E:B9:01:8E:33:E5:6C:BD:E4:FF:E3:A7:40:F8:A5";
 
     private static final String PREFS = "keys";
     private static final String K_SDK = "amap_sdk_android_key";
