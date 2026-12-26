@@ -912,8 +912,14 @@ public class BridgeService extends Service {
         try {
             if (activeInstance != null && activeInstance.boardIp != null) bip = activeInstance.boardIp;
             bip = app.getSharedPreferences("navbridge", Context.MODE_PRIVATE).getString("board_ip", bip);
-            int col = bip.indexOf(':');
-            if (col > 0) bip = bip.substring(0, col);
+            if (bip != null) {
+                bip = bip.replace("http://", "").replace("https://", "").trim();
+                int sl = bip.indexOf('/');
+                if (sl > 0) bip = bip.substring(0, sl);
+                int col = bip.indexOf(':');
+                if (col > 0) bip = bip.substring(0, col);
+                if (bip.length() == 0) bip = "192.168.88.181";
+            }
         } catch (Throwable ignored) {}
         try {
             URL u = new URL("http://" + bip + ":8080/aistate");

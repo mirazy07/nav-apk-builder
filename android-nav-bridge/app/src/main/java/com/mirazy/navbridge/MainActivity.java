@@ -71,6 +71,7 @@ public class MainActivity extends Activity {
     private LinearLayout root0, root1, root2, cDev;
     private LinearLayout aiAlertCard;
     private TextView aiAlertTitle, aiAlertBody;
+    private TextView aiDiagTv;
     private long aiAlertDismissedSeq = 0L;
     private long aiAlertBuiltSeq = -1L;
     private ScrollView sv0, sv1, sv2;
@@ -130,9 +131,6 @@ public class MainActivity extends Activity {
     };
 
     @Override
-
-    private TextView aiDiagTv;
-
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         try { BridgeService.startAiAlertLoopStatic(getApplicationContext()); } catch (Throwable ignored) {}
@@ -1842,7 +1840,7 @@ public class MainActivity extends Activity {
         if (aiDiagTv == null) return;
         String st;
         try { st = android.text.format.DateFormat.format("HH:mm:ss", new java.util.Date()).toString(); } catch (Throwable t) { st = ""; }
-        aiDiagTv.setText("更新于 " + st + "：" + BridgeService.aiAlertDiag + "\n若手机收不到提醒，先点下方「通知权限设置」开启通知；或点「发送测试通知」自检系统弹窗。");
+        aiDiagTv.setText("更新于 " + st + "：" + NavStore.aiAlertDiag + "\n若手机收不到提醒，先点下方「通知权限设置」开启通知；或点「发送测试通知」自检系统弹窗。");
     }
 
     private void updateAiAlertCard() {
