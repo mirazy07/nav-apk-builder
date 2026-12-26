@@ -742,8 +742,8 @@ public class MainActivity extends Activity {
         aiDiagRow.addView(bAiNotifSet, weightLp());
         cAiMon.addView(aiDiagRow, rowLp());
         LinearLayout aiPushRow = new LinearLayout(this);
-        btnAiPushWorking = mkBtn("开工推送：开", UiKit.GREEN, 13.5f);
-        btnAiPushIdle = mkBtn("无任务推送：开", UiKit.GREEN, 13.5f);
+        btnAiPushWorking = mkBtn("开工推送：开", UiKit.GREEN, 13);
+        btnAiPushIdle = mkBtn("无任务推送：开", UiKit.GREEN, 13);
         aiPushRow.addView(btnAiPushWorking, weightLp());
         aiPushRow.addView(btnAiPushIdle, weightLp());
         cAiMon.addView(aiPushRow, rowLp());
@@ -905,7 +905,7 @@ public class MainActivity extends Activity {
     }
 
     private Button mkBtn(String text, int color, int textSize) {
-        return UiKit.button(this, text, UiKit.toneOf(color), 13.5f);
+        return UiKit.button(this, text, UiKit.toneOf(color), textSize);
     }
 
     private void recolorButton(Button b, String text, int color) {
