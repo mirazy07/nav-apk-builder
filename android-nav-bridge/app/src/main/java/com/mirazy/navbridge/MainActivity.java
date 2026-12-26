@@ -365,16 +365,18 @@ public class MainActivity extends Activity {
         root = root0;
         LinearLayout c3 = UiKit.card(this, root, "一键导航 · 高德算路推副屏", 3);
         LinearLayout mRow = new LinearLayout(this);
-        btnCar = mkBtn("🚗 驾车导航", UiKit.GLASS, 14);
+        btnCar = mkBtn("驾车", UiKit.GLASS, 13);
         btnWalk = mkBtn("步行", UiKit.GLASS, 13);
         btnBike = mkBtn("骑行", UiKit.GLASS, 13);
         btnMotor = mkBtn("摩托", UiKit.GLASS, 13);
-        mRow.addView(btnCar, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 3));
+        mRow.addView(btnCar, weightLp());
         mRow.addView(btnWalk, weightLp());
+        mRow.addView(btnBike, weightLp());
+        mRow.addView(btnMotor, weightLp());
         c3.addView(mRow);
-        c3.addView(UiKit.hint(this, "默认按驾车路线规划（支持高速、高架与机动车道），不会自动套用骑行或摩托路线。"));
-        btnBike.setVisibility(View.GONE);
-        btnMotor.setVisibility(View.GONE);
+        c3.addView(UiKit.hint(this, "默认驾车优先；算路失败可自动降级摩托/自行车，也可点上方手动指定出行方式。"));
+        btnBike.setVisibility(View.VISIBLE);
+        btnMotor.setVisibility(View.VISIBLE);
         refreshModeButtons();
         btnBike.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { setMode("bike"); } });
         btnCar.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { setMode("car"); } });
@@ -469,6 +471,13 @@ public class MainActivity extends Activity {
         poisBox = new LinearLayout(this);
         poisBox.setOrientation(LinearLayout.VERTICAL);
         c3.addView(poisBox);
+
+        Button bAmapApp = mkBtn("一键用高德 App 导航（拉起高德并同步副屏）", Color.rgb(22, 132, 232), 15);
+        bAmapApp.setLayoutParams(fullLp());
+        c3.addView(bAmapApp);
+        bAmapApp.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { launchAmapAppDirect(); }
+        });
 
         Button bStart = mkBtn("开始导航（彩色地图 + 转向 + 温度海拔）", Color.rgb(26, 127, 75), 16);
         bStart.setLayoutParams(fullLp());
@@ -768,6 +777,52 @@ public class MainActivity extends Activity {
         sendServiceAction(BridgeService.ACTION_SET_TRANSPORT, tr, false);
     }
 
+    /** 一键通过高德地图 App 导航：优先候选目的地精确坐标，其次选中路线终点，再次关键词拉起；自动开启副屏镜像同步 */
+    private void launchAmapAppDirect() {
+        try {
+            double lat = NavStore.candDestLatGcj, lon = NavStore.candDestLonGcj;
+            String name = destInput != null ? destInput.getText().toString().trim() : "";
+            if (name.length() == 0 && selectedPoiText != null) name = selectedPoiText.getText().toString().trim();
+            if (lat == 0 || lon == 0) {
+                java.util.List<AmapNav.RoutePlan> cs = NavStore.candidates;
+                int idx = NavStore.selectedCandIdx;
+                if (cs != null && !cs.isEmpty()) {
+                    if (idx < 0 || idx >= cs.size()) idx = 0;
+                    AmapNav.RoutePlan rp = cs.get(idx);
+                    if (rp != null && rp.lats != null && rp.lons != null
+                            && rp.lats.length > 0 && rp.lons.length > 0
+                            && rp.lats.length == rp.lons.length) {
+                        lat = rp.lats[rp.lats.length - 1];
+                        lon = rp.lons[rp.lons.length - 1];
+                        if ((name.length() == 0) && rp.name != null) name = rp.name;
+                    }
+                }
+            }
+            String encName = java.net.URLEncoder.encode(name.length() > 0 ? name : "目的地", "UTF-8");
+            String uri;
+            if (lat != 0 && lon != 0) {
+                uri = "androidamap://navi?sourceApplication=com.mirazy.navbridge&poiname="
+                        + encName + "&lat=" + lat + "&lon=" + lon + "&dev=1&style=2";
+            } else if (name.length() > 0) {
+                uri = "androidamap://navi?sourceApplication=com.mirazy.navbridge&keyword="
+                        + encName + "&dev=1&style=2";
+            } else {
+                toast("请先输入或搜索选择目的地，再点一键高德导航");
+                if (destInput != null) destInput.requestFocus();
+                return;
+            }
+            android.content.Intent it = new android.content.Intent(android.content.Intent.ACTION_VIEW,
+                    android.net.Uri.parse(uri));
+            it.setPackage("com.autonavi.minimap");
+            it.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(it);
+            if (!NavStore.mirrorAmapEnabled) setMirrorAmap(true);
+            toast("已拉起高德导航并开启副屏镜像同步");
+        } catch (Throwable e) {
+            toast("拉起高德失败：请确认手机已安装高德地图（" + e.getClass().getSimpleName() + "）");
+        }
+    }
+
     private void setMode(String m) {
         shareRoute = null;
         mode = m;
@@ -777,9 +832,9 @@ public class MainActivity extends Activity {
 
     private void refreshModeButtons() {
         recolorButton(btnBike, "骑行", "bike".equals(mode) ? Color.rgb(26, 127, 75) : Color.rgb(90, 100, 115));
-        recolorButton(btnCar, "🚗 驾车导航", "car".equals(mode) ? Color.rgb(26, 127, 75) : Color.rgb(90, 100, 115));
+        recolorButton(btnCar, "驾车", "car".equals(mode) ? Color.rgb(26, 127, 75) : Color.rgb(90, 100, 115));
         recolorButton(btnWalk, "步行", "walk".equals(mode) ? Color.rgb(26, 127, 75) : Color.rgb(90, 100, 115));
-        if (btnMotor != null) recolorButton(btnMotor, "摩托·网页", "motor".equals(mode) ? Color.rgb(26, 127, 75) : Color.rgb(90, 100, 115));
+        if (btnMotor != null) recolorButton(btnMotor, "摩托", "motor".equals(mode) ? Color.rgb(26, 127, 75) : Color.rgb(90, 100, 115));
     }
 
     private int dp(int v) {
