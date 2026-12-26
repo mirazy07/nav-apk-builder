@@ -421,11 +421,7 @@ public class BleClient {
             @Override public void run() {
                 synchronized (BleClient.this) {
                     if (!servicesReady) return;
-                    java.util.Iterator<byte[]> it = writeQueue.iterator();
-                    while (it.hasNext()) {
-                        byte[] f = it.next();
-                        if (f != null && f.length >= 3 && f[2] == BleProtocol.TYPE_MUSIC) it.remove();
-                    }
+                    removeUnsentGroupsOfTypeLocked(BleProtocol.TYPE_MUSIC);
                     enqueueFramesLocked(BleProtocol.TYPE_MUSIC, payload);
                     pumpWrites();
                 }
@@ -499,9 +495,42 @@ public class BleClient {
     public void sendAreas(byte[] payload) { sendTyped(BleProtocol.TYPE_AREAS, payload, true); }
     public void sendUiCmd(int cmd) { sendTyped(BleProtocol.TYPE_UI, new byte[]{(byte) cmd}, false); }
 
+    private void removeUnsentGroupsOfTypeLocked(int type) {
+        // FIFO 队列中仍保留“起始分片(flags&1)”的消息组，说明它的所有未发分片都完整留在队列里，可整组安全删除；
+        // 已开始发送的组（首片已被 pumpWrites 取走）保留尾部，由副屏在新组首片到达时自动重置重组状态。
+        java.util.HashSet<Integer> unsentSeqs = new java.util.HashSet<>();
+        for (byte[] f : writeQueue) {
+            if (f != null && f.length >= 12 && (f[2] & 0xff) == type && (f[3] & 1) != 0) {
+                unsentSeqs.add((f[4] & 0xff) | ((f[5] & 0xff) << 8));
+            }
+        }
+        if (unsentSeqs.isEmpty()) return;
+        java.util.Iterator<byte[]> it = writeQueue.iterator();
+        while (it.hasNext()) {
+            byte[] f = it.next();
+            if (f == null || f.length < 12) { it.remove(); continue; }
+            if ((f[2] & 0xff) == type) {
+                int sq = (f[4] & 0xff) | ((f[5] & 0xff) << 8);
+                if (unsentSeqs.contains(sq)) it.remove();
+            }
+        }
+    }
+
     private void trimIfNeededLocked() {
-        // 旧积压帧直接丢弃（显示投影新包天然替代旧包）
-        while (writeQueue.size() > 48) writeQueue.pollFirst();
+        // 队列积压时按“队首同一消息组(seq)”整段清理，绝不把一条多分片消息从中间截断（阈值 260 帧 > 一条 128x128 封面分片数）
+        while (writeQueue.size() > 260) {
+            byte[] head = writeQueue.peekFirst();
+            if (head == null || head.length < 12) { writeQueue.pollFirst(); continue; }
+            final int htype = head[2] & 0xff;
+            final int hseq = (head[4] & 0xff) | ((head[5] & 0xff) << 8);
+            java.util.Iterator<byte[]> it = writeQueue.iterator();
+            while (it.hasNext()) {
+                byte[] f = it.next();
+                if (f == null || f.length < 12) { it.remove(); continue; }
+                if ((f[2] & 0xff) == htype && ((f[4] & 0xff) | ((f[5] & 0xff) << 8)) == hseq) it.remove();
+                else break;
+            }
+        }
     }
 
     private void enqueueFramesLocked(byte type, byte[] payload) {

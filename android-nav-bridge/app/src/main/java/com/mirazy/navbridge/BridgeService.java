@@ -858,17 +858,16 @@ public class BridgeService extends Service {
         if (!bleReady) {
             bleMusicSessionActive = false;
             coverSentForSong = false;
-        } else {
-            lastWifiMusicSig = null;
         }
         String songKey = NavStore.musicTitle + "|" + NavStore.musicArtist;
         {
             if (!songKey.equals(lastCoverKey) || NavStore.musicCover != lastCoverSrc) {
-                boolean newSong = !songKey.equals(lastCoverKey);
                 lastCoverKey = songKey;
                 lastCoverSrc = NavStore.musicCover;
                 cachedCover565 = BleProtocol.encodeCover565(NavStore.musicCover);
-                if (newSong) { coverSentForSong = false; wifiCoverSent = false; }
+                // 新封面位图到达（含后台拉取高清 ART_URI 晚到）时，同歌也要重发一次封面
+                coverSentForSong = false;
+                wifiCoverSent = false;
             }
         }
         if (bleReady) {
@@ -896,8 +895,7 @@ public class BridgeService extends Service {
         }
 
         // WiFi 通道（或 BLE 未就绪兜底）：通过 HTTP POST /music 把歌曲/封面/歌词二进制帧推给副屏
-        if ((!bleReady || "wifi".equals(transport)) && now - lastWifiMusicMs >= 1200L
-                && NavStore.musicTitle.length() > 0) {
+        if (now - lastWifiMusicMs >= 1200L && NavStore.musicTitle.length() > 0) {
             String wsong = NavStore.musicTitle + "|" + NavStore.musicArtist;
             boolean wNewSong = !wsong.equals(lastWifiMusicSongKey);
             String wsig = wsong + "|" + NavStore.musicPlaying + "|" + NavStore.musicLyric
@@ -917,7 +915,7 @@ public class BridgeService extends Service {
                     }
                 });
             }
-        } else if (!bleReady) {
+        } else if (NavStore.musicTitle.length() == 0) {
             wifiCoverSent = false;
         }
 

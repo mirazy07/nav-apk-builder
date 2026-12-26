@@ -111,13 +111,21 @@ public class MediaBridge {
                 }
             }
             Bitmap cover = null;
+            String artUri = "";
             if (md != null) {
-                cover = md.getBitmap(MediaMetadata.METADATA_KEY_ART);
-                if (cover == null) cover = md.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART);
+                // ART 与 ALBUM_ART 取像素更大的一张，避免播放器只填小缩略图
+                cover = biggerBitmap(md.getBitmap(MediaMetadata.METADATA_KEY_ART),
+                                     md.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART));
+                artUri = text(md, MediaMetadata.METADATA_KEY_ART_URI);
+                if (artUri.length() == 0) artUri = text(md, MediaMetadata.METADATA_KEY_ALBUM_ART_URI);
             }
             long now = System.currentTimeMillis();
-            // MediaSession 元数据缺封面/歌词时，用通知栏兜底（NavNotificationListener 抓取）
-            if (cover == null && now - NavStore.notifCoverTs < 180000L) cover = NavStore.notifCover;
+            // 通知栏抓到的封面若分辨率更高也参与择优；歌词仅在通知栏较新时兜底
+            if (now - NavStore.notifCoverTs < 180000L) cover = biggerBitmap(cover, NavStore.notifCover);
+            if (artUri.length() > 0 && (cover == null || cover.getWidth() * cover.getHeight() < 256 * 256)) {
+                Bitmap uriBmp = hiResArtForUri(ctx, artUri);
+                if (uriBmp != null) cover = biggerBitmap(cover, uriBmp);
+            }
             if (lyric.length() == 0 && now - NavStore.notifLyricTs < 15000L) lyric = NavStore.notifLyric;
             boolean playing = st != null && st.getState() == PlaybackState.STATE_PLAYING;
             NavStore.musicTitle = title;
@@ -143,7 +151,7 @@ public class MediaBridge {
             NavStore.musicPosTs = now;
             NavStore.musicTs = now;
             lastDiag = title.length() > 0
-                    ? "ok · " + (cover != null ? "有封面" : "无封面") + (lyric.length() > 0 ? " · 有歌词" : " · 无歌词")
+                    ? "ok · " + (cover != null ? "封面" + cover.getWidth() + "x" + cover.getHeight() : "无封面") + (lyric.length() > 0 ? " · 有歌词" : " · 无歌词")
                     : "媒体会话无歌名（播放器未加载歌曲或隐藏元数据）";
         } catch (Throwable t) {
             String cn = t.getClass().getSimpleName();
@@ -224,9 +232,97 @@ public class MediaBridge {
     private static String text(MediaMetadata md, String key) {
         try {
             CharSequence cs = md.getText(key);
-            return cs == null ? "" : cs.toString().trim();
+            return cs == null ? "" : cs.toString().replace('\n', ' ').trim();
         } catch (Throwable t) {
             return "";
         }
+    }
+
+    private static Bitmap biggerBitmap(Bitmap a, Bitmap b) {
+        if (a == null || a.isRecycled()) return b;
+        if (b == null || b.isRecycled()) return a;
+        return (long) b.getWidth() * b.getHeight() > (long) a.getWidth() * a.getHeight() ? b : a;
+    }
+
+    private static final java.util.concurrent.ExecutorService ART_EXEC =
+            java.util.concurrent.Executors.newSingleThreadExecutor();
+    private static volatile String s_artCacheKey = "";
+    private static volatile Bitmap s_artCacheBmp = null;
+    private static volatile String s_artLoadingKey = "";
+    private static volatile String s_artFailedKey = "";
+    private static volatile long s_artFailedMs = 0L;
+
+    /** 按封面 URI 异步拉取高清原图（HTTP 强制绕过代理；支持 content:// 与 file://），拉好后由下一次 refresh 自动择优采用 */
+    private static Bitmap hiResArtForUri(final Context ctx, final String uri) {
+        try {
+            if (uri.equals(s_artCacheKey) && s_artCacheBmp != null && !s_artCacheBmp.isRecycled())
+                return s_artCacheBmp;
+            long now = System.currentTimeMillis();
+            if (uri.equals(s_artFailedKey) && now - s_artFailedMs < 60000L) return null;
+            if (uri.equals(s_artLoadingKey)) return null;
+            s_artLoadingKey = uri;
+            final Context appCtx = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+            ART_EXEC.execute(new Runnable() {
+                @Override public void run() {
+                    Bitmap decoded = null;
+                    java.io.InputStream in = null;
+                    try {
+                        if (uri.startsWith("http://") || uri.startsWith("https://")) {
+                            java.net.HttpURLConnection conn = (java.net.HttpURLConnection)
+                                    new java.net.URL(uri).openConnection(java.net.Proxy.NO_PROXY);
+                            conn.setConnectTimeout(4000);
+                            conn.setReadTimeout(6000);
+                            conn.setInstanceFollowRedirects(true);
+                            conn.setRequestProperty("User-Agent", "NavBridge-Cover/1.0");
+                            if (conn.getResponseCode() == 200) in = conn.getInputStream();
+                        } else if (uri.startsWith("content:")) {
+                            in = appCtx.getContentResolver().openInputStream(android.net.Uri.parse(uri));
+                        } else if (uri.startsWith("file:") || uri.startsWith("/")) {
+                            String path = uri.startsWith("file:") ? android.net.Uri.parse(uri).getPath() : uri;
+                            in = new java.io.FileInputStream(path);
+                        }
+                        if (in != null) decoded = decodeBoundedBitmap(in);
+                    } catch (Throwable ignored) {
+                    } finally {
+                        try { if (in != null) in.close(); } catch (Throwable ignored) {}
+                    }
+                    if (decoded != null && decoded.getWidth() >= 120 && decoded.getHeight() >= 120) {
+                        s_artCacheKey = uri;
+                        s_artCacheBmp = decoded;
+                    } else {
+                        s_artFailedKey = uri;
+                        s_artFailedMs = System.currentTimeMillis();
+                    }
+                    s_artLoadingKey = "";
+                }
+            });
+        } catch (Throwable ignored) {
+            s_artLoadingKey = "";
+        }
+        return null;
+    }
+
+    /** 限制原图解码尺寸与内存占用：最多读 8MB，最长边采样到约 512px */
+    private static Bitmap decodeBoundedBitmap(java.io.InputStream in) throws Exception {
+        java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream(65536);
+        byte[] tmp = new byte[16384];
+        int n, total = 0;
+        while ((n = in.read(tmp)) > 0) {
+            total += n;
+            if (total > 8388608) break;
+            bos.write(tmp, 0, n);
+        }
+        byte[] raw = bos.toByteArray();
+        android.graphics.BitmapFactory.Options opts = new android.graphics.BitmapFactory.Options();
+        opts.inJustDecodeBounds = true;
+        android.graphics.BitmapFactory.decodeByteArray(raw, 0, raw.length, opts);
+        int maxSide = Math.max(opts.outWidth, opts.outHeight);
+        if (maxSide <= 0) return null;
+        int sample = 1;
+        while (maxSide / sample > 512) sample *= 2;
+        opts = new android.graphics.BitmapFactory.Options();
+        opts.inSampleSize = sample;
+        opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
+        return android.graphics.BitmapFactory.decodeByteArray(raw, 0, raw.length, opts);
     }
 }

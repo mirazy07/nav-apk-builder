@@ -278,14 +278,27 @@ public class BleProtocol {
         return b;
     }
 
-    /** 把 Bitmap 预编码为 64x64 RGB565（8192 字节），避免每次歌词刷新重复缩放像素 */
+    /** 封面源分辨率：128x128 RGB565（32768 字节），配合副屏双线性放大到 160x160 画布 */
+    public static final int COVER_SIZE = 128;
+
+    /** 把 Bitmap 居中裁方并以高质量双线性缩放到 128x128 预编码为 RGB565（避免非方图拉伸变形） */
     public static byte[] encodeCover565(Bitmap cover) {
-        if (cover == null) return null;
+        if (cover == null || cover.getWidth() <= 0 || cover.getHeight() <= 0) return null;
         try {
-            Bitmap scaled = Bitmap.createScaledBitmap(cover, 64, 64, true);
-            int[] px = new int[64 * 64];
-            scaled.getPixels(px, 0, 64, 0, 0, 64, 64);
-            byte[] out = new byte[64 * 64 * 2];
+            Bitmap scaled = Bitmap.createBitmap(COVER_SIZE, COVER_SIZE, Bitmap.Config.RGB_565);
+            android.graphics.Canvas canvas = new android.graphics.Canvas(scaled);
+            android.graphics.Paint paint = new android.graphics.Paint(
+                    android.graphics.Paint.FILTER_BITMAP_FLAG | android.graphics.Paint.ANTI_ALIAS_FLAG);
+            float sw = cover.getWidth(), sh = cover.getHeight();
+            float scale = Math.max(COVER_SIZE / sw, COVER_SIZE / sh);
+            float dw = sw * scale, dh = sh * scale;
+            android.graphics.RectF dst = new android.graphics.RectF(
+                    (COVER_SIZE - dw) * 0.5f, (COVER_SIZE - dh) * 0.5f,
+                    (COVER_SIZE + dw) * 0.5f, (COVER_SIZE + dh) * 0.5f);
+            canvas.drawBitmap(cover, null, dst, paint);
+            int[] px = new int[COVER_SIZE * COVER_SIZE];
+            scaled.getPixels(px, 0, COVER_SIZE, 0, 0, COVER_SIZE, COVER_SIZE);
+            byte[] out = new byte[COVER_SIZE * COVER_SIZE * 2];
             for (int i = 0; i < px.length; i++) {
                 int c = px[i];
                 int r = (c >> 16) & 0xff, g = (c >> 8) & 0xff, b = c & 0xff;
@@ -293,14 +306,14 @@ public class BleProtocol {
                 out[i * 2] = (byte) (v & 0xff);
                 out[i * 2 + 1] = (byte) ((v >> 8) & 0xff);
             }
-            if (scaled != cover) scaled.recycle();
+            scaled.recycle();
             return out;
         } catch (Throwable t) {
             return null;
         }
     }
 
-    /** 音乐信息：[ver, flags, title_len u16, artist_len u16, lyric_len u16] + 文本 + 可选 64x64 RGB565 封面 */
+    /** 音乐信息：[ver, flags, title_len u16, artist_len u16, lyric_len u16] + 文本 + 可选 128x128 RGB565 封面 */
     public static byte[] packMusic(String title, String artist, String lyric,
                                    boolean playing, Bitmap cover) {
         return packMusic565(title, artist, lyric, playing, encodeCover565(cover));
@@ -331,11 +344,14 @@ public class BleProtocol {
     /** 直接使用预编码封面字节；cover565 为 null 时不带封面（固件端同歌名保留旧封面） */
     public static byte[] packMusic565(String title, String artist, String lyric,
                                       boolean playing, byte[] cover565) {
-        byte[] tb = truncUtf8(title, 80);
-        byte[] ab = truncUtf8(artist, 60);
+        String tClean = title == null ? "" : title.replace('\n', ' ').replace('\r', ' ').trim();
+        String aClean = artist == null ? "" : artist.replace('\n', ' ').replace('\r', ' ').trim();
+        byte[] tb = truncUtf8(tClean, 120);
+        byte[] ab = truncUtf8(aClean, 60);
         byte[] lb = truncUtf8(lyric, 120);
-        boolean hasCover = cover565 != null && cover565.length == 64 * 64 * 2;
-        byte[] p = new byte[8 + tb.length + ab.length + lb.length + (hasCover ? 64 * 64 * 2 : 0)];
+        int covBytes = COVER_SIZE * COVER_SIZE * 2;
+        boolean hasCover = cover565 != null && cover565.length == covBytes;
+        byte[] p = new byte[8 + tb.length + ab.length + lb.length + (hasCover ? covBytes : 0)];
         p[0] = 1;
         p[1] = (byte) ((playing ? 1 : 0) | (hasCover ? 2 : 0) | (lb.length > 0 ? 4 : 0));
         putU16(p, 2, tb.length);
