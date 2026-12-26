@@ -160,10 +160,22 @@ public class NavParser {
 
     private static String maneuverToTurn(String s) {
         if (s == null) return "straight";
+        if (s.contains("右后")) return "hard_right";
+        if (s.contains("左后")) return "hard_left";
+        if (s.contains("右前")) return "slight_right";
+        if (s.contains("左前")) return "slight_left";
+        if (s.contains("右掉") || s.contains("向右调")) return "uturn_right";
         if (s.contains("掉头") || s.contains("调头")) return "uturn";
+        if (s.contains("环岛")) return "roundabout";
+        if (s.contains("收费站")) return "tollgate";
+        if (s.contains("服务区")) return "sapa";
+        if (s.contains("隧道")) return "tunnel";
+        if (s.contains("途经")) return "waypoint";
+        if (s.contains("靠左")) return "merge_left";
+        if (s.contains("靠右")) return "merge_right";
         if (s.contains("到达")) return "arrive";
-        if (s.contains("左转") || s.contains("左前") || s.contains("靠左") || s.contains("向左")) return "left";
-        if (s.contains("右转") || s.contains("右前") || s.contains("靠右") || s.contains("向右")) return "right";
+        if (s.contains("左转") || s.contains("向左")) return "left";
+        if (s.contains("右转") || s.contains("向右")) return "right";
         return "straight";
     }
 

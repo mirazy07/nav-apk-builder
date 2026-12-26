@@ -27,8 +27,26 @@ public class AmapNav {
 
     public static class StepInfo {
         public int turnType = 0; // 0 straight/经过, 1 left, 2 right, 3 uturn, 4 arrive
+        public String turnStr = ""; // 精确转向串（slight_left/roundabout/merge_left 等），空则回退 turnStr(turnType)
         public double endM = 0;  // 距路线起点的累计米数（转弯动作发生在本 step 终点路口）
         public String road = "";
+    }
+
+    static String maneuverFromCn(String s) {
+        if (s != null) {
+            if (s.contains("右后")) return "hard_right";
+            if (s.contains("左后")) return "hard_left";
+            if (s.contains("右前")) return "slight_right";
+            if (s.contains("左前")) return "slight_left";
+            if (s.contains("环岛")) return "roundabout";
+            if (s.contains("收费站")) return "tollgate";
+            if (s.contains("服务区")) return "sapa";
+            if (s.contains("隧道")) return "tunnel";
+            if (s.contains("靠左")) return "merge_left";
+            if (s.contains("靠右")) return "merge_right";
+            if (s.contains("右掉") || s.contains("向右调")) return "uturn_right";
+        }
+        return "";
     }
 
     public static class RoutePlan {
@@ -269,6 +287,7 @@ public class AmapNav {
             else if (combined.contains("左转") || combined.contains("左前") || combined.contains("靠左")) st.turnType = 1;
             else if (combined.contains("右转") || combined.contains("右前") || combined.contains("靠右")) st.turnType = 2;
             else st.turnType = 0;
+            st.turnStr = maneuverFromCn(combined);
 
             String road = so.optString("road_name", "");
             int pEnter = inst.indexOf("进入");
@@ -393,6 +412,7 @@ public class AmapNav {
                 st.road = r;
                 st.endM = -Math.max(0, lastIdx);
                 if (i == stepsArr.length() - 1 && st.turnType == 0) st.turnType = 4;
+                st.turnStr = st.turnType == 4 ? "arrive" : maneuverFromCn(combined);
                 rp.steps.add(st);
                 if (lastIdx < before) st.endM = -Math.max(0, before - 1);
             }
@@ -592,6 +612,7 @@ public class AmapNav {
                 st.road = road;
                 st.endM = -Math.max(0, lastIdx);
                 if (i == stepsArr.length() - 1 && st.turnType == 0) st.turnType = 4;
+                st.turnStr = st.turnType == 4 ? "arrive" : maneuverFromCn(combined);
                 rp.steps.add(st);
                 if (lastIdx < before) st.endM = -Math.max(0, before - 1);
             }
@@ -708,12 +729,13 @@ public class AmapNav {
             // 下一个真正转向路口（跳过中间直行经过路段）
             StepInfo next = null;
             for (StepInfo st : plan.steps) {
-                if (st.endM > lastProgressM + 6.0 && st.turnType != 0) { next = st; break; }
+                boolean nonStraight = st.turnType != 0 || (st.turnStr != null && st.turnStr.length() > 0 && !"straight".equals(st.turnStr));
+                if (st.endM > lastProgressM + 6.0 && nonStraight) { next = st; break; }
             }
             double turnDist;
             if (next != null) {
                 turnDist = Math.max(0.0, next.endM - lastProgressM);
-                o.turn = turnStr(next.turnType);
+                o.turn = (next.turnStr != null && next.turnStr.length() > 0) ? next.turnStr : turnStr(next.turnType);
                 o.road = next.road;
             } else {
                 o.turn = "arrive";

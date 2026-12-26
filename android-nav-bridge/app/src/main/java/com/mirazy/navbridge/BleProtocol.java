@@ -30,6 +30,7 @@ public class BleProtocol {
     public static final byte TYPE_ROUTE_OPTS = (byte) 0x21;  // 手机 -> 副屏：选路线候选包（4 + count*18B + 可选目的地名尾段）
     public static final byte TYPE_POI_LIST = (byte) 0x23;    // 手机 -> 副屏：选路线具体目的地候选列表（最多 4 项）
     public static final byte TYPE_RP_STATUS = (byte) 0x24;   // 手机 -> 副屏：选路线状态文本 UTF-8（BLE 直达，免依赖 Wi-Fi HTTP）
+    public static final byte TYPE_LANE_INFO = (byte) 0x25;   // 手机 -> 副屏：车道级引导 [count, code|rec<<7 ...]（最多 6 车道）
 
     public static int crc16(byte[] data, int off, int len) {
         int crc = 0xFFFF;
@@ -77,6 +78,18 @@ public class BleProtocol {
         if ("right".equals(turn)) return 2;
         if ("uturn".equals(turn)) return 3;
         if ("arrive".equals(turn)) return 4;
+        if ("slight_left".equals(turn)) return 5;
+        if ("slight_right".equals(turn)) return 6;
+        if ("hard_left".equals(turn)) return 7;
+        if ("hard_right".equals(turn)) return 8;
+        if ("uturn_right".equals(turn)) return 9;
+        if ("roundabout".equals(turn)) return 10;
+        if ("merge_left".equals(turn)) return 11;
+        if ("merge_right".equals(turn)) return 12;
+        if ("waypoint".equals(turn)) return 13;
+        if ("tollgate".equals(turn)) return 14;
+        if ("sapa".equals(turn)) return 15;
+        if ("tunnel".equals(turn)) return 16;
         return 0;
     }
 

@@ -283,6 +283,17 @@ public class BridgeService extends Service {
     }
 
     /** 副屏主动发来 0x20 UTF-8 指令（或 WiFi 轮询到 req_seq 变更） */
+    /** 推送车道级引导包到副屏（BLE 0x25，手机端解析后即时下发） */
+    public static void pushLaneBle(final byte[] payload) {
+        BridgeService s = activeInstance;
+        if (s == null || payload == null) return;
+        try {
+            if (s.bleClient != null && s.bleClient.isReady()) {
+                s.bleClient.sendTyped(BleProtocol.TYPE_LANE_INFO, payload, true);
+            }
+        } catch (Throwable ignored) {}
+    }
+
     public static void handlePanelCommand(String cmd) {
         if (cmd == null || cmd.length() == 0) return;
         BridgeService s = activeInstance;

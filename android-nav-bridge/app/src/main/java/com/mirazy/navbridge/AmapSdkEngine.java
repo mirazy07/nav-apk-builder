@@ -215,6 +215,8 @@ public final class AmapSdkEngine {
                     }
                     if (loc != null && loc.getBearing() >= 0) NavStore.hdg = loc.getBearing();
                 }
+            } else if ("showLaneInfo".equals(name)) {
+                handleLaneInfo(args);
             } else if ("onArriveDestination".equals(name)) {
                 NavStore.sdkNavSummary = "已到达目的地";
             } else if ("onStartNavi".equals(name)) {
@@ -294,6 +296,7 @@ public final class AmapSdkEngine {
                     acc += len;
                     AmapNav.StepInfo si = new AmapNav.StepInfo();
                     si.turnType = iconToTurnType(st.getIconType());
+                    si.turnStr = iconToTurnStr(st.getIconType());
                     String rd = "";
                     List links = st.getLinks();
                     if (links != null) {
@@ -331,12 +334,84 @@ public final class AmapSdkEngine {
     }
 
     public static String iconToTurnStr(int icon) {
-        switch (iconToTurnType(icon)) {
-            case 1: return "left";
-            case 2: return "right";
-            case 3: return "uturn";
-            case 4: return "arrive";
-            default: return "straight";
+        // 严格对应高德官方 IconType 枚举（com.amap.api.navi.enums.IconType）
+        switch (icon) {
+            case 2: return "left";
+            case 3: return "right";
+            case 4: return "slight_left";
+            case 5: return "slight_right";
+            case 6: return "hard_left";
+            case 7: return "hard_right";
+            case 8: return "uturn";
+            case 10: return "waypoint";
+            case 11: case 12: case 17: case 18: case 21: case 22:
+            case 23: case 24: case 25: case 26: case 27: case 28: return "roundabout";
+            case 13: return "sapa";
+            case 14: return "tollgate";
+            case 15: return "arrive";
+            case 16: return "tunnel";
+            case 19: return "uturn_right";
+            case 65: return "merge_left";
+            case 66: return "merge_right";
+            case 9: case 20: case 1: default: return "straight";
+        }
+    }
+
+    /** 解析 AMapNaviListener.showLaneInfo(AMapLaneInfo[], ...)：反射读取字段/方法，兼容不同 SDK 版本签名 */
+    private void handleLaneInfo(Object[] args) {
+        if (args == null || args.length == 0 || args[0] == null) return;
+        try {
+            int n = java.lang.reflect.Array.getLength(args[0]);
+            if (n <= 0) { BridgeService.pushLaneBle(new byte[]{0}); return; }
+            if (n > 6) n = 6;
+            byte[] out = new byte[1 + n];
+            out[0] = (byte) n;
+            boolean anyRec = false;
+            for (int i = 0; i < n; i++) {
+                Object el = java.lang.reflect.Array.get(args[0], i);
+                int act = 0;
+                boolean rec = false;
+                if (el != null) {
+                    try {
+                        Method m = el.getClass().getMethod("getLaneTypeIdArray");
+                        char[] ca = (char[]) m.invoke(el);
+                        if (ca != null && ca.length > 0) act = (int) ca[0];
+                    } catch (Throwable ignored) {}
+                    if (act == 0 || act == 255) {
+                        try {
+                            int[] fl = (int[]) el.getClass().getField("frontLane").get(el);
+                            if (fl != null && fl.length > 0) act = fl[0];
+                        } catch (Throwable ignored) {}
+                    }
+                    try {
+                        Method mr = el.getClass().getMethod("isRecommended");
+                        Object rv = mr.invoke(el);
+                        if (rv instanceof Boolean) rec = (Boolean) rv;
+                    } catch (Throwable ignored) {}
+                }
+                int icon = laneIconCode(act);
+                if (rec) { icon |= 0x80; anyRec = true; }
+                out[1 + i] = (byte) icon;
+            }
+            if (!anyRec) out[1] = (byte) (out[1] | 0x80);
+            BridgeService.pushLaneBle(out);
+        } catch (Throwable ignored) {}
+    }
+
+    /** 高德官方 LaneAction 常量映射到副屏车道图标码（0直 1左 2右 3直左 4直右 5左掉头 6左右 7直左右 8右掉头 9直掉头 10特殊道） */
+    public static int laneIconCode(int a) {
+        switch (a) {
+            case 1: return 1;
+            case 3: return 2;
+            case 2: case 13: case 16: case 20: return 3;
+            case 4: case 17: case 19: return 4;
+            case 5: case 11: case 14: return 5;
+            case 6: return 6;
+            case 7: return 7;
+            case 8: case 12: case 18: return 8;
+            case 9: case 10: return 9;
+            case 21: case 23: case 24: case 25: return 10;
+            default: return 0;
         }
     }
 
