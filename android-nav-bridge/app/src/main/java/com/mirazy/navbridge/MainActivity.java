@@ -683,6 +683,18 @@ public class MainActivity extends Activity {
             String shared = intent.getStringExtra(Intent.EXTRA_TEXT);
             if (shared != null && shared.length() > 0) { selectTab(0); applyShare(shared); }
         }
+        if (intent != null && intent.getBooleanExtra("open_plan", false)) {
+            selectTab(0);
+            if (sv0 != null) sv0.post(new Runnable() {
+                @Override public void run() { if (sv0 != null) sv0.fullScroll(View.FOCUS_UP); }
+            });
+            if (destInput != null) destInput.post(new Runnable() {
+                @Override public void run() {
+                    if (destInput != null) { destInput.requestFocus(); destInput.setSelection(destInput.getText().length()); }
+                }
+            });
+            toast("请在手机选择目的地与路线，选定后自动推副屏");
+        }
     }
 
     private LinearLayout.LayoutParams weightLp() {
@@ -2537,7 +2549,7 @@ public class MainActivity extends Activity {
 
     private void buildBadgeCard() {
         LinearLayout cBadge = UiKit.card(this, root1, "电子徽章（手机选图上传到副屏 6 槽位）", 1);
-        cBadge.addView(UiKit.hint(this, "流程：选槽位 1~6 → 从相册选图 → 调缩放或直接拖动图片调位置、选背景色 → 点「上传」。APP 会把当前预览按 240×240 像素直接烘成 JPEG 发给副屏，所见即所得。插 TF 卡自动存卡断电不丢；未插 TF 卡仅存在内存里、断电清空。上传/控制需手机与副屏连同一 Wi-Fi。"));
+        cBadge.addView(UiKit.hint(this, "流程：选槽位 1~6 → 从相册选图 → 调缩放或直接拖动图片调位置、选背景色 → 点「上传」。APP 会把当前预览按 480×480 高清 JPEG 发给副屏，所见即所得。插 TF 卡自动存卡断电不丢；未插 TF 卡仅存在内存里、断电清空。上传/控制需手机与副屏连同一 Wi-Fi。"));
 
         SettingWidgets.subhead(cBadge, "目标槽位（数字旁 * 表示副屏该槽已有图）");
         LinearLayout slotRow = new LinearLayout(this);
@@ -2743,26 +2755,27 @@ public class MainActivity extends Activity {
     }
 
     private Bitmap drawBadgeToBitmap() {
-        if (badgeCanvasBmp == null) {
-            badgeCanvasBmp = Bitmap.createBitmap(240, 240, Bitmap.Config.ARGB_8888);
+        // 480x480 高清烘图：副屏 320x320 全屏 1:1 清晰显示，拖动/缩放仍沿用 240 逻辑坐标（乘 2 映射）
+        if (badgeCanvasBmp == null || badgeCanvasBmp.getWidth() != 480) {
+            badgeCanvasBmp = Bitmap.createBitmap(480, 480, Bitmap.Config.ARGB_8888);
             badgeCanvas = new Canvas(badgeCanvasBmp);
         }
         badgeCanvas.drawColor(badgeBgColor);
         if (badgeSrcBitmap != null) {
             int sw = badgeSrcBitmap.getWidth(), sh = badgeSrcBitmap.getHeight();
-            float base = Math.min(240f / sw, 240f / sh);
+            float base = Math.min(480f / sw, 480f / sh);
             float sc = base * (badgeZoomPct / 100f);
             float dw = sw * sc, dh = sh * sc;
-            float cx = 120f + badgePanX, cy = 120f + badgePanY;
+            float cx = 240f + badgePanX * 2f, cy = 240f + badgePanY * 2f;
             Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
             badgeCanvas.drawBitmap(badgeSrcBitmap, null, new RectF(cx - dw / 2f, cy - dh / 2f, cx + dw / 2f, cy + dh / 2f), p);
         } else {
             Paint tp = new Paint(Paint.ANTI_ALIAS_FLAG);
             tp.setColor(Color.rgb(150, 162, 180));
-            tp.setTextSize(15f);
+            tp.setTextSize(30f);
             tp.setTextAlign(Paint.Align.CENTER);
-            badgeCanvas.drawText("点下方「从相册选图」", 120f, 112f, tp);
-            badgeCanvas.drawText("预览与副屏 240x240 一致", 120f, 134f, tp);
+            badgeCanvas.drawText("点下方「从相册选图」", 240f, 224f, tp);
+            badgeCanvas.drawText("高清 480x480 → 副屏 320x320", 240f, 268f, tp);
         }
         return badgeCanvasBmp;
     }
@@ -2828,7 +2841,7 @@ public class MainActivity extends Activity {
             flat.compress(Bitmap.CompressFormat.JPEG, q, bos);
             byte[] arr = bos.toByteArray();
             holder[0] = arr;
-            if (arr.length <= 110000) break;
+            if (arr.length <= 200000) break;
         }
         final byte[] jpg = holder[0];
         badgeUploading = true;

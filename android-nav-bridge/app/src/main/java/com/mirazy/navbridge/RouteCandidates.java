@@ -18,12 +18,14 @@ public final class RouteCandidates {
     public static int modeCode(String mode) {
         if ("bike".equals(mode)) return 1;
         if ("walk".equals(mode)) return 2;
-        return 0; // car 默认，绝不降级
+        if ("motor".equals(mode)) return 3;
+        return 0; // car 默认，算路失败可降级 motor/bike
     }
 
     public static String modeStr(int code) {
         if (code == 1) return "bike";
         if (code == 2) return "walk";
+        if (code == 3) return "motor";
         return "car";
     }
 
@@ -107,10 +109,29 @@ public final class RouteCandidates {
                 if (one != null) { one.mode = mode; out.add(one); }
                 if (!out.isEmpty()) src = (src.length() > 0 ? src + " → " : "") + "单路线兜底 1 条";
             } catch (Exception e) {
-                lastComputeMsg = "算路失败: " + e.getMessage() + (sdkFailReason.length() > 0 ? " / SDK: " + sdkFailReason : "");
-                if (listener != null) listener.onDone(new ArrayList<AmapNav.RoutePlan>(), lastComputeMsg);
-                return;
+                src = "单路线失败(" + e.getMessage() + ")";
             }
+        }
+        // 借鉴 esp32_Navigation：驾车算路失败时允许降级摩托车/自行车，绝不直接失败
+        if (out.isEmpty() && "car".equals(mode)) {
+            String[] fallbacks = {"motor", "bike"};
+            for (String fb : fallbacks) {
+                try {
+                    AmapNav.RoutePlan one = AmapNav.planRoute(wk, fb, oLatWgs, oLonWgs, dLonGcj, dLatGcj, destName);
+                    if (one != null) {
+                        one.mode = fb;
+                        one.labelTag = "motor".equals(fb) ? "摩托车路线" : "自行车路线";
+                        out.add(one);
+                        src = (src.length() > 0 ? src + " → " : "") + "降级" + one.labelTag;
+                        break;
+                    }
+                } catch (Exception ignored) {}
+            }
+        }
+        if (out.isEmpty()) {
+            lastComputeMsg = "算路失败: " + src + (sdkFailReason.length() > 0 ? " / SDK: " + sdkFailReason : "");
+            if (listener != null) listener.onDone(new ArrayList<AmapNav.RoutePlan>(), lastComputeMsg);
+            return;
         }
         for (AmapNav.RoutePlan r : out) {
             r.mode = mode;

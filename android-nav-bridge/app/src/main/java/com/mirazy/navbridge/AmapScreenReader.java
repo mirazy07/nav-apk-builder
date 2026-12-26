@@ -32,6 +32,20 @@ public class AmapScreenReader extends AccessibilityService {
     private final List<String> out = new ArrayList<>();
     private int nodeBudget = 0;
 
+    /** 由 BridgeService 镜像循环主动调用，不依赖 AccessibilityEvent 触发 */
+    public static void scanNow() {
+        if (!NavStore.mirrorAmapEnabled) return;  // 仅高德镜像导航时扫描，避免空耗电
+        AmapScreenReader s = sInstance;
+        if (s != null) s.scanActiveWindow();
+    }
+
+    /** 由 BridgeService 镜像循环主动调用，不依赖 AccessibilityEvent 触发 */
+    public static void scanNow() {
+        if (!NavStore.mirrorAmapEnabled) return;  // 仅高德镜像导航时扫描，避免空耗电
+        AmapScreenReader s = sInstance;
+        if (s != null) s.scanActiveWindow();
+    }
+
     public static boolean isEnabledInSettings(Context c) {
         String v = Settings.Secure.getString(c.getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
         return v != null && v.contains(c.getPackageName() + "/");
@@ -76,23 +90,29 @@ public class AmapScreenReader extends AccessibilityService {
         if (e == null || e.getPackageName() == null) return;
         String pkg = e.getPackageName().toString();
         if (!pkg.startsWith("com.autonavi")) return;
-        long now = android.os.SystemClock.elapsedRealtime();
-        if (now - lastAtMs < 1500L) return;
-        lastAtMs = now;
+        scanActiveWindow();
+    }
 
+    public void scanActiveWindow() {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (now - lastAtMs < 1200L) return;
+        lastAtMs = now;
         List<AccessibilityNodeInfo> roots = new ArrayList<>();
+        boolean sysUiAdded = false;
         try {
             List<AccessibilityWindowInfo> wins = getWindows();
             if (wins != null) {
                 for (AccessibilityWindowInfo w : wins) {
-                    if (w == null || !w.isActive() && wins.size() > 1) continue;
+                    if (w == null) continue;
                     AccessibilityNodeInfo r = w.getRoot();
-                    if (r != null && r.getPackageName() != null
-                            && r.getPackageName().toString().startsWith("com.autonavi")) {
+                    if (r == null) continue;
+                    String wp = r.getPackageName() != null ? r.getPackageName().toString() : "";
+                    if (wp.startsWith("com.autonavi")) {
                         roots.add(r);
-                    } else if (r != null && roots.size() == 0 && pkg.startsWith("com.autonavi")) {
-                        // 悬浮窗可能 window 包名不标 autonavi，但事件包名是 autonavi，兜底收下首个根
+                    } else if (wp.contains("systemui") && !sysUiAdded) {
+                        // 高德导航迷你条「125米 + 转向」常驻 SystemUI 状态栏，是通知之外的关键数据源
                         roots.add(r);
+                        sysUiAdded = true;
                     }
                 }
             }
@@ -103,9 +123,10 @@ public class AmapScreenReader extends AccessibilityService {
                 if (r != null) roots.add(r);
             } catch (Throwable ignored) {}
         }
+        if (roots.isEmpty()) return;
 
         out.clear();
-        nodeBudget = 180;
+        nodeBudget = 400;
         for (AccessibilityNodeInfo r : roots) walk(r, 0);
         if (out.isEmpty()) {
             screenDiag = "高德在前台但控件树无文本（可能为纯自绘图层，切换无障碍/通知双通道）";
@@ -124,7 +145,7 @@ public class AmapScreenReader extends AccessibilityService {
         lastRawSnippet = raw.length() > 500 ? raw.substring(0, 500) : raw;
 
         try {
-            NavParser.Result r = NavParser.parse(pkg, raw);
+            NavParser.Result r = NavParser.parse("com.autonavi.minimap", raw);
             if (r != null && (r.turnKnown || r.distKnown || (r.road != null && r.road.length() > 0))) {
                 r.pkg = "screen";
                 r.raw = raw;
@@ -164,6 +185,10 @@ public class AmapScreenReader extends AccessibilityService {
             // 过滤掉无关的大段噪声（整段网页/歌词）或超长字符串
             if (t.length() > 120) t = t.substring(0, 120);
             if (d.length() > 80) d = d.substring(0, 80);
+            boolean navHint = (t.length() > 0 && t.length() <= 40 && t.matches(".*\\d+\\s*(米|m|公里|km).*"));
+            if (!navHint && t.length() > 40) t = "";
+            boolean navHint = (t.length() > 0 && t.length() <= 40 && t.matches(".*\\d+\\s*(米|m|公里|km).*"));
+            if (!navHint && t.length() > 40) t = "";
             boolean hasIdHint = id != null && (id.contains("turn") || id.contains("dist") || id.contains("navi")
                     || id.contains("arrow") || id.contains("dir") || id.contains("road") || id.contains("route"));
             if (t.length() > 0 || d.length() > 0 || (hasIdHint && id != null)) {
