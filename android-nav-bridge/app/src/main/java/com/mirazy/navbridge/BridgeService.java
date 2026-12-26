@@ -81,6 +81,7 @@ public class BridgeService extends Service {
 
     private volatile String boardIp = "192.168.88.181";
     private volatile int boardPort = 8080;
+    private static volatile int sBoardPortStatic = 8080;
     private volatile String transport = "ble";
 
     public static volatile BridgeService activeInstance = null;
@@ -150,6 +151,8 @@ public class BridgeService extends Service {
         applyBoardAddr(boardIp);
         netExec = Executors.newFixedThreadPool(2);
         activeInstance = this;
+        sAppCtxStatic = getApplicationContext();
+        sBoardPortStatic = boardPort;
         startFg("探路先锋服务运行中");
         try {
             PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
@@ -167,6 +170,7 @@ public class BridgeService extends Service {
         try { startAiAlertLoop(); } catch (Throwable ignored) {}
     }
 
+    private static volatile android.content.Context sAppCtxStatic = null;
     private CallWatcher callWatcher;
     private AmapCarBroadcast carBcReg;
     private String lastCallPushed = "";
@@ -750,6 +754,7 @@ public class BridgeService extends Service {
         if (h.length() == 0) h = "192.168.88.181";
         boardIp = h;
         boardPort = port;
+        sBoardPortStatic = port;
     }
 
     @Override
@@ -824,27 +829,22 @@ public class BridgeService extends Service {
     }
 
     private void stopSessionAndExit() {
+        // 只结束导航会话：保留前台服务、音乐/天气/AI推送循环、蓝牙连接与自动重连（此前整服被杀导致音乐不能唤醒、BLE掉线）
         try {
             byte[] stopSnap = BleProtocol.packSnapshot("straight", 0, 0, 0, 0, false, 0f, 2.2f, "", true);
             if (bleClient != null && bleClient.isReady()) bleClient.sendSnapshot(stopSnap);
         } catch (Throwable ignored) {}
-        try {
-            postWifiStop();
-        } catch (Throwable ignored) {}
-
+        try { postWifiStop(); } catch (Throwable ignored) {}
         NavStore.navSessionActive = false;
-        NavStore.bridgeRunning = false;
-        NavStore.lastPushMsg = "导航已结束（已通知副屏回横屏主页）";
-        if (pushExec != null) { pushExec.shutdownNow(); pushExec = null; }
+        NavStore.lastPushMsg = "导航已结束（副屏回横屏桌面；音乐与蓝牙后台继续运行）";
         currentTracker = null;
+        smoothValid = false;
         try { NavStore.cruiseActive = false; NavStore.sdkNavActive = false; RideRecorder.stopRide(); } catch (Throwable ignored) {}
-        if (bleClient != null) { bleClient.shutdown(); bleClient = null; }
-        try {
-            LocationManager lm = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
-            if (lm != null) lm.removeUpdates(locListener);
-        } catch (Throwable ignored) {}
-        try { stopForeground(true); } catch (Throwable ignored) {}
-        stopSelf();
+        ensureBleClient();
+        if (bleClient != null && !"wifi".equals(transport)) {
+            try { bleClient.startAutoConnect(); } catch (Throwable ignored) {}
+        }
+        ensureLoopsRunning();
     }
 
     // ================= AI 任务提醒反推到手机 APP（待确认高优通知 + 完成通知 + APP 首页提醒卡） =================
@@ -1243,29 +1243,10 @@ public class BridgeService extends Service {
             }
         }
 
-        // WiFi 通道（或 BLE 未就绪兜底）：通过 HTTP POST /music 把歌曲/封面/歌词二进制帧推给副屏
-        if (now - lastWifiMusicMs >= 1200L && NavStore.musicTitle.length() > 0) {
-            String wsong = NavStore.musicTitle + "|" + NavStore.musicArtist;
-            boolean wNewSong = !wsong.equals(lastWifiMusicSongKey);
-            String wsig = wsong + "|" + NavStore.musicPlaying + "|" + NavStore.musicLyric
-                    + "|" + (cachedCover565 != null ? "c1" : "c0");
-            if (!wsig.equals(lastWifiMusicSig) || !wifiCoverSent) {
-                lastWifiMusicMs = now;
-                final String tS = NavStore.musicTitle, aS = NavStore.musicArtist, lS = NavStore.musicLyric;
-                final boolean pS = NavStore.musicPlaying;
-                final boolean wantCov = (wNewSong || !wifiCoverSent) && cachedCover565 != null;
-                final byte[] covS = wantCov ? cachedCover565 : null;
-                lastWifiMusicSig = wsig;
-                lastWifiMusicSongKey = wsong;
-                if (wantCov) wifiCoverSent = true;
-                netExec.submit(new Runnable() {
-                    @Override public void run() {
-                        postWifiBytesNow("/music", BleProtocol.packMusic565(tS, aS, lS, pS, covS));
-                    }
-                });
-            }
-        } else if (NavStore.musicTitle.length() == 0) {
-            wifiCoverSent = false;
+        // WiFi 通道（或 BLE 未就绪兜底）：统一走异步确认推送，HTTP 200 才记已发、失败自动重试
+        if (now - lastWifiMusicMs >= 1200L) {
+            lastWifiMusicMs = now;
+            tryPushWifiMusic(false);
         }
 
         AmapNav.Tracker trTemp = currentTracker;
@@ -1709,6 +1690,148 @@ public class BridgeService extends Service {
     }
 
     /** 向副屏 POST 二进制负载（用于 WiFi /music 帧），强制绕过代理 */
+
+    // ================= 音乐 Wi-Fi 直推与强制唤醒（供服务循环、通知监听、APP 按钮三处共用） =================
+    private static final Object sMusLock = new Object();
+    private static final java.util.concurrent.atomic.AtomicBoolean sWifiMusBusy =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+    private static final java.util.concurrent.ExecutorService sMusHttpExec = Executors.newFixedThreadPool(2);
+    private static volatile String sWifiMusSig = null;
+    private static volatile String sWifiMusSong = null;
+    private static volatile boolean sWifiCovSent = false;
+    private static volatile long sWifiMusLastMs = 0L;
+    private static volatile long sWifiMusFailUntil = 0L;
+    public static volatile String lastMusicWifiDiag = "尚未推送";
+
+    public static void pushMusicOverWifiNow(final Context ctx, final boolean forceOpen) {
+        try {
+            sAppCtxStatic = ctx.getApplicationContext();
+        } catch (Throwable ignored) {}
+        sMusHttpExec.execute(new Runnable() {
+            @Override public void run() {
+                try {
+                    MediaBridge.refresh(ctx.getApplicationContext(),
+                            new android.content.ComponentName(ctx.getApplicationContext(), NavNotificationListener.class));
+                } catch (Throwable ignored) {}
+                tryPushWifiMusic(forceOpen);
+            }
+        });
+    }
+
+    private static void tryPushWifiMusic(final boolean forceOpen) {
+        long now = System.currentTimeMillis();
+        final String title = NavStore.musicTitle != null ? NavStore.musicTitle : "";
+        final String artist = NavStore.musicArtist != null ? NavStore.musicArtist : "";
+        final String lyric = NavStore.musicLyric != null ? NavStore.musicLyric : "";
+        final boolean clearOnly = (title.length() == 0);
+        final String songKey = title + "|" + artist;
+        synchronized (sMusLock) {
+            if (sWifiMusBusy.get()) return;
+            if (!forceOpen) {
+                if (now - sWifiMusLastMs < 1300L || now < sWifiMusFailUntil) return;
+                if (clearOnly && sWifiMusSig == null) return;
+                String sig0 = songKey + "|" + NavStore.musicPlaying + "|" + lyric + "|"
+                        + (NavStore.musicCover != null ? "c1" : "c0");
+                if (!clearOnly && sig0.equals(sWifiMusSig)) return;
+            } else {
+                if (clearOnly) return; // 强制唤醒时若没有歌名，不发空包清掉已有缓存歌名
+            }
+            sWifiMusLastMs = now;
+        }
+
+        byte[] cov = null;
+        if (!clearOnly && NavStore.musicCover != null) {
+            try { cov = BleProtocol.encodeCover565(NavStore.musicCover); } catch (Throwable ignored) {}
+        }
+        final boolean hasCov = (cov != null);
+        final String sig = songKey + "|" + NavStore.musicPlaying + "|" + lyric + "|" + (hasCov ? "c1" : "c0");
+        final byte[] pkt = BleProtocol.packMusic565(title, artist, lyric, NavStore.musicPlaying, cov);
+        sWifiMusBusy.set(true);
+        sMusHttpExec.execute(new Runnable() {
+            @Override public void run() {
+                try {
+                    boolean ok = postWifiBytesRetStatic("/music", pkt);
+                    synchronized (sMusLock) {
+                        if (ok) {
+                            sWifiMusSig = clearOnly ? null : sig;
+                            sWifiMusSong = clearOnly ? null : songKey;
+                            if (hasCov) sWifiCovSent = true;
+                            lastMusicWifiDiag = clearOnly ? "已通知副屏清空歌曲"
+                                    : ("WiFi 已推送「" + title + "」" + (hasCov ? "·含封面" : "")
+                                       + (NavStore.musicPlaying ? "·播放中" : "·暂停"));
+                        } else {
+                            sWifiCovSent = false; // 失败必须重发封面
+                            sWifiMusFailUntil = System.currentTimeMillis() + 1800L;
+                            lastMusicWifiDiag = "WiFi 推送未收到 200，1.8s 后自动重试（请检查副屏IP/同一WiFi）";
+                        }
+                    }
+                    if (ok && forceOpen) {
+                        httpGetBoardCodeStatic("/music?open=1");
+                        try {
+                            BridgeService inst = activeInstance;
+                            if (inst != null && inst.bleClient != null && inst.bleClient.isReady()) {
+                                inst.bleClient.sendMusic(pkt);
+                            }
+                        } catch (Throwable ignored) {}
+                    }
+                } catch (Throwable t) {
+                    sWifiCovSent = false;
+                    sWifiMusFailUntil = System.currentTimeMillis() + 1800L;
+                    lastMusicWifiDiag = "WiFi 推送异常：" + t.getClass().getSimpleName();
+                } finally {
+                    sWifiMusBusy.set(false);
+                }
+            }
+        });
+    }
+
+    private static boolean postWifiBytesRetStatic(String path, byte[] payload) {
+        HttpURLConnection c = null;
+        try {
+            String ip = "192.168.88.181";
+            Context cx = sAppCtxStatic;
+            if (cx != null) {
+                String p = cx.getSharedPreferences("navbridge", MODE_PRIVATE).getString("board_ip", ip);
+                if (p != null && p.trim().length() > 0) ip = p.trim();
+            }
+            c = (HttpURLConnection) new URL("http://" + ip + ":" + sBoardPortStatic + path).openConnection(java.net.Proxy.NO_PROXY);
+            c.setRequestMethod("POST");
+            c.setConnectTimeout(2500);
+            c.setReadTimeout(3000);
+            c.setDoOutput(true);
+            c.setFixedLengthStreamingMode(payload.length);
+            c.setRequestProperty("Content-Type", "application/octet-stream");
+            OutputStream os = c.getOutputStream();
+            os.write(payload);
+            os.close();
+            return c.getResponseCode() == 200;
+        } catch (Throwable t) {
+            return false;
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
+    private static int httpGetBoardCodeStatic(String path) {
+        HttpURLConnection c = null;
+        try {
+            String ip = "192.168.88.181";
+            Context cx = sAppCtxStatic;
+            if (cx != null) {
+                String p = cx.getSharedPreferences("navbridge", MODE_PRIVATE).getString("board_ip", ip);
+                if (p != null && p.trim().length() > 0) ip = p.trim();
+            }
+            c = (HttpURLConnection) new URL("http://" + ip + ":" + sBoardPortStatic + path).openConnection(java.net.Proxy.NO_PROXY);
+            c.setConnectTimeout(2000);
+            c.setReadTimeout(2500);
+            return c.getResponseCode();
+        } catch (Throwable t) {
+            return -1;
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
     private void postWifiBytesNow(String path, byte[] payload) {
         HttpURLConnection c = null;
         try {

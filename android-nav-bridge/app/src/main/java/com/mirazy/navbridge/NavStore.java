@@ -2,7 +2,10 @@ package com.mirazy.navbridge;
 
 /** 跨服务共享的最新状态（内存 volatile） */
 public class NavStore {
-    public static final String APP_VER = "3.12"; // 仅供内部日志识别，界面不展示版本号
+    public static final String APP_VER = "3.13"; // 仅供内部日志识别，界面不展示版本号
+    public static volatile String notifMediaTitle = "";
+    public static volatile String notifMediaArtist = "";
+    public static volatile long notifMediaTs = 0L;
     public static volatile String weatherSummary = "尚未拉取天气（默认 Open-Meteo 免 Key）";
 
     // 高德同步第二/第三数据源（无障碍读屏、车机版广播）

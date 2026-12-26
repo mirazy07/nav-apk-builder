@@ -647,7 +647,7 @@ public class MainActivity extends Activity {
 
         // ⑥ 音乐显示与遥控 + 副屏显示配置（归入「副屏设置」Tab）
         root = root1;
-        pageHeaderWithDev(root, "副屏设置", "亮度 · 8 套主题色块 · 地图图层 · 走过路线 · 音乐遥控（只借鉴交互，保留曜石黑微光风格）");
+        pageHeaderWithDev(root, "副屏设置", "亮度 · 12 套主题色块 · 地图图层 · 走过路线 · 音乐遥控（只借鉴交互，保留曜石黑微光风格）");
         buildBoardConfigCard();
         LinearLayout cMu = UiKit.card(this, root, "音乐遥控 · 副屏只显示与遥控，喇叭不放歌", 6);
         Button bMusicPerm = mkBtn("开启音乐读取权限（通知使用权，听歌名封面必开）", UiKit.ACCENT, 14);
@@ -669,6 +669,22 @@ public class MainActivity extends Activity {
                     toast("未读到歌曲：" + MediaBridge.lastDiag);
                 }
                 refreshStatus();
+            }
+        });
+
+        Button bMusicPushWake = mkBtn("推送当前歌曲到副屏并强制唤醒音乐页", Color.rgb(22,132,232), 14);
+        bMusicPushWake.setLayoutParams(fullLp());
+        cMu.addView(bMusicPushWake);
+        bMusicPushWake.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                MediaBridge.refresh(MainActivity.this, new android.content.ComponentName(MainActivity.this, NavNotificationListener.class));
+                BridgeService.pushMusicOverWifiNow(MainActivity.this, true);
+                BridgeService.ensureServiceAwake(MainActivity.this);
+                if (NavStore.musicTitle.length() > 0) {
+                    toast("正在推送到副屏并唤醒：" + NavStore.musicTitle + "\n" + BridgeService.lastMusicWifiDiag);
+                } else {
+                    toast("暂未读到歌曲名：" + MediaBridge.lastDiag + "\n若手机正在放歌，请先开启「通知使用权」或打开一次音乐App");
+                }
             }
         });
 

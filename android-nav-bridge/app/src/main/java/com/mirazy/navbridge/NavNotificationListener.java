@@ -13,6 +13,72 @@ import java.util.Set;
 
 public class NavNotificationListener extends NotificationListenerService {
     private static volatile NavNotificationListener sInstance = null;
+    private static volatile long sLastMediaNotifPushMs = 0L;
+    private static volatile long sLastMusSvcWakeMs = 0L;
+
+    /** 无需预先匹配 musicPkg 的媒体通知元数据抓取（解决 MediaSession 未就绪时的鸡生蛋问题） */
+    private void captureMediaLoose(StatusBarNotification sbn, Notification n, long now) {
+        Bundle ex = n.extras;
+        if (ex == null) return;
+        CharSequence t = ex.getCharSequence(Notification.EXTRA_TITLE);
+        String title = t != null ? t.toString().trim() : "";
+        if (title.length() > 0) {
+            NavStore.notifMediaTitle = title;
+            NavStore.notifMediaTs = now;
+        }
+        CharSequence a = ex.getCharSequence(Notification.EXTRA_SUB_TEXT);
+        if (a == null) a = ex.getCharSequence(Notification.EXTRA_TEXT);
+        if (a != null) {
+            String art = a.toString().trim();
+            if (art.length() > 0 && !art.equals(title) && art.length() < 60) NavStore.notifMediaArtist = art;
+        }
+        android.graphics.Bitmap bmp = null;
+        Object pic = ex.get(Notification.EXTRA_PICTURE);
+        if (pic instanceof android.graphics.Bitmap) bmp = (android.graphics.Bitmap) pic;
+        if (bmp == null) {
+            try {
+                android.graphics.drawable.Drawable d = n.getLargeIcon() != null ? n.getLargeIcon().loadDrawable(this) : null;
+                if (d instanceof android.graphics.drawable.BitmapDrawable) bmp = ((android.graphics.drawable.BitmapDrawable) d).getBitmap();
+            } catch (Throwable ignored) {}
+        }
+        if (bmp != null && bmp.getWidth() > 32) {
+            NavStore.notifCover = bmp;
+            NavStore.notifCoverTs = now;
+        }
+    }
+    private static volatile long sLastMediaNotifPushMs = 0L;
+    private static volatile long sLastMusSvcWakeMs = 0L;
+
+    /** 无需预先匹配 musicPkg 的媒体通知元数据抓取（解决 MediaSession 未就绪时的鸡生蛋问题） */
+    private void captureMediaLoose(StatusBarNotification sbn, Notification n, long now) {
+        Bundle ex = n.extras;
+        if (ex == null) return;
+        CharSequence t = ex.getCharSequence(Notification.EXTRA_TITLE);
+        String title = t != null ? t.toString().trim() : "";
+        if (title.length() > 0) {
+            NavStore.notifMediaTitle = title;
+            NavStore.notifMediaTs = now;
+        }
+        CharSequence a = ex.getCharSequence(Notification.EXTRA_SUB_TEXT);
+        if (a == null) a = ex.getCharSequence(Notification.EXTRA_TEXT);
+        if (a != null) {
+            String art = a.toString().trim();
+            if (art.length() > 0 && !art.equals(title) && art.length() < 60) NavStore.notifMediaArtist = art;
+        }
+        android.graphics.Bitmap bmp = null;
+        Object pic = ex.get(Notification.EXTRA_PICTURE);
+        if (pic instanceof android.graphics.Bitmap) bmp = (android.graphics.Bitmap) pic;
+        if (bmp == null) {
+            try {
+                android.graphics.drawable.Drawable d = n.getLargeIcon() != null ? n.getLargeIcon().loadDrawable(this) : null;
+                if (d instanceof android.graphics.drawable.BitmapDrawable) bmp = ((android.graphics.drawable.BitmapDrawable) d).getBitmap();
+            } catch (Throwable ignored) {}
+        }
+        if (bmp != null && bmp.getWidth() > 32) {
+            NavStore.notifCover = bmp;
+            NavStore.notifCoverTs = now;
+        }
+    }
 
     public static boolean isServiceConnected() {
         return sInstance != null && NavStore.listenerConnected;
@@ -128,7 +194,22 @@ public class NavNotificationListener extends NotificationListenerService {
             if (sbn == null) return;
             captureMediaExtras(sbn);
             String pkg = sbn.getPackageName();
-            if (pkg == null) return;
+            if (pkg == null || getPackageName().equals(pkg)) return;
+            Notification ntf = sbn.getNotification();
+            boolean isMediaNotif = Notification.CATEGORY_TRANSPORT.equals(ntf.category)
+                    || (ntf.extras != null && ntf.extras.get("android.mediaSession.Token") != null);
+            if (isMediaNotif) {
+                long nowM = System.currentTimeMillis();
+                try { captureMediaLoose(sbn, ntf, nowM); } catch (Throwable ignored) {}
+                if (nowM - sLastMediaNotifPushMs >= 1600L) {
+                    sLastMediaNotifPushMs = nowM;
+                    try { BridgeService.pushMusicOverWifiNow(this, false); } catch (Throwable ignored) {}
+                }
+                if (nowM - sLastMusSvcWakeMs >= 30000L) {
+                    sLastMusSvcWakeMs = nowM;
+                    try { BridgeService.ensureServiceAwake(this); } catch (Throwable ignored) {}
+                }
+            }
             boolean knownMap = pkg.contains("autonavi") || pkg.contains("amap") || pkg.contains("BaiduMap") || pkg.contains("baidu") || pkg.contains("tencent.map");
             String text = extractAllText(sbn.getNotification(), true);
             if (text.length() == 0) return;

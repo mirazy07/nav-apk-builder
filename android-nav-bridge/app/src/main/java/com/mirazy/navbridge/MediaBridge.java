@@ -97,7 +97,17 @@ public class MediaBridge {
                 }
             }
             if (best == null) {
-                lastDiag = "未发现手机媒体会话（请先打开音乐App并播放一首歌）";
+                long nowB = System.currentTimeMillis();
+                if (nowB - NavStore.notifMediaTs < 12000L && NavStore.notifMediaTitle.length() > 0) {
+                    NavStore.musicTitle = NavStore.notifMediaTitle;
+                    NavStore.musicArtist = NavStore.notifMediaArtist;
+                    if (NavStore.notifCover != null) NavStore.musicCover = NavStore.notifCover;
+                    NavStore.musicPlaying = (nowB - NavStore.notifMediaTs < 4500L);
+                    NavStore.musicPkg = "notif_fallback";
+                    lastDiag = "通知媒体兜底：" + NavStore.musicTitle + (NavStore.musicPlaying ? "（触发唤醒）" : "");
+                    return;
+                }
+                lastDiag = "未发现手机媒体会话（请确认已开通知使用权并在音乐App播放）";
                 NavStore.musicTitle = "";
                 NavStore.musicArtist = "";
                 NavStore.musicLyric = "";
