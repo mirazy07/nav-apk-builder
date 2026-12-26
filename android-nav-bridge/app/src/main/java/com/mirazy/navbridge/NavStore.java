@@ -90,6 +90,7 @@ public class NavStore {
 
     // 当前媒体播放信息（由 MediaBridge 从系统 MediaSession 读取）
     public static volatile String musicTitle = "";
+    public static volatile boolean notifPermGranted = false;
     public static volatile String musicArtist = "";
     public static volatile String musicLyric = "";
     public static volatile boolean musicPlaying = false;

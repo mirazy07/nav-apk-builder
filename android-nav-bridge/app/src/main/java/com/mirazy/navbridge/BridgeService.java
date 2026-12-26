@@ -94,6 +94,7 @@ public class BridgeService extends Service {
 
     // MotoNav 式 10Hz 距离外推：1Hz 算路回调之间按车速平滑推进距离，HUD 数字连续跳动
     private long lastFullTickMs = 0L;
+    private long lastListenerCheckMs = 0L;
     private int baseDist = 300;
     private long baseDistTs = 0L;
     private boolean smoothValid = false;
@@ -149,7 +150,7 @@ public class BridgeService extends Service {
         applyBoardAddr(boardIp);
         netExec = Executors.newFixedThreadPool(2);
         activeInstance = this;
-        startFg("副屏导航服务运行中");
+        startFg("探路先锋服务运行中");
         try {
             PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
             if (pm != null) {
@@ -349,15 +350,18 @@ public class BridgeService extends Service {
             try {
                 PoiSearch.Query q = new PoiSearch.Query(kw, "", "");
                 q.setPageSize(8);
-                if (pass == 0 && aroundBound && latGcj != 0) {
+                boolean useBound = (pass == 0 && aroundBound && latGcj != 0);
+                if (useBound) {
                     LatLonPoint center = new LatLonPoint(latGcj, lonGcj);
                     q.setLocation(center);
                     q.setDistanceSort(true);
-                    q.setBound(new PoiSearch.SearchBound(center, 10000, true));
                 } else {
                     q.setCityLimit(false);
                 }
                 PoiSearch ps = new PoiSearch(getApplicationContext(), q);
+                if (useBound) {
+                    ps.setBound(new PoiSearch.SearchBound(new LatLonPoint(latGcj, lonGcj), 10000, true));
+                }
                 PoiResult res = ps.searchPOI();
                 List<PoiItem> arr = (res != null) ? res.getPois() : null;
                 if (arr != null) {
@@ -551,6 +555,15 @@ public class BridgeService extends Service {
     /** 将选中的候选路线注入现有 Tracker 推送循环（支持转向/3D路线/周边3D地图，纯蓝牙也能推） */
     public void startCandidateTrackerNav(final AmapNav.RoutePlan rp) {
         if (rp == null) return;
+        // 副屏点“出发”或 APP 发起路线跟踪时，必须退出“高德App同步(镜像)”与巡航/导航回调，否则镜像分支会抢占推送通道
+        if (NavStore.mirrorAmapEnabled) {
+            NavStore.mirrorAmapEnabled = false;
+            try {
+                getSharedPreferences("navbridge", MODE_PRIVATE).edit().putBoolean("mirror_amap", false).apply();
+            } catch (Throwable ignored) {}
+        }
+        NavStore.cruiseActive = false;
+        NavStore.sdkNavActive = false;
         ensureLoopsRunning();
         currentTracker = new AmapNav.Tracker(rp);
         NavStore.navSessionActive = true;
@@ -790,9 +803,9 @@ public class BridgeService extends Service {
                     PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
             Notification.Builder b = Build.VERSION.SDK_INT >= 26
                     ? new Notification.Builder(this, CH_ID) : new Notification.Builder(this);
-            Notification n = b.setContentTitle("副屏导航 v" + NavStore.APP_VER)
+            Notification n = b.setContentTitle("探路先锋 v" + NavStore.APP_VER)
                     .setContentText(text)
-                    .setSmallIcon(android.R.drawable.ic_menu_compass)
+                    .setSmallIcon(R.drawable.ic_stat_nav)
                     .setContentIntent(pi)
                     .setOngoing(true)
                     .build();
@@ -993,6 +1006,18 @@ public class BridgeService extends Service {
         if (wdNow.valid) { tempC = wdNow.tempC10 / 10.0; hasTemp = true; }
         try { WeatherBridge.tick(this, "ble".equals(transport)); } catch (Throwable ignored) {}
 
+        // 通知使用权已开但系统未绑定监听服务（重装/切后台后常见）时，每 15 秒自动尝试重绑恢复读歌
+        if (now - lastListenerCheckMs >= 15000L) {
+            lastListenerCheckMs = now;
+            try {
+                String en = android.provider.Settings.Secure.getString(getContentResolver(), "enabled_notification_listeners");
+                boolean perm = en != null && en.contains(getPackageName());
+                NavStore.notifPermGranted = perm;
+                if (perm && !NavNotificationListener.isServiceConnected()) {
+                    NavNotificationListener.rebindAndScan(this);
+                }
+            } catch (Throwable ignored) {}
+        }
         // 1Hz 读取系统媒体会话；歌曲/播放状态变化时经 BLE 下发音乐页（封面仅切歌/封面晚到/重连时发一次，歌词轻量帧保留封面）
         MediaBridge.refresh(this, new android.content.ComponentName(this, NavNotificationListener.class));
         boolean bleReady = (bleClient != null && bleClient.isReady());

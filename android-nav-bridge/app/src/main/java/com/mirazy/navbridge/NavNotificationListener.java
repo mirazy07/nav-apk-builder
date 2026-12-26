@@ -33,6 +33,28 @@ public class NavNotificationListener extends NotificationListenerService {
         }
     }
 
+    /** 从活跃媒体通知携带的 MediaSession.Token 直接构造 MediaController：
+     *  在部分国产 ROM 上 getActiveSessions 抛 SecurityException 或返回空时的可靠兜底（含真实播放态与歌名）。 */
+    public static android.media.session.MediaController findMediaControllerFromNotif(Context ctx) {
+        try {
+            if (sInstance == null) return null;
+            StatusBarNotification[] arr = sInstance.getActiveNotifications();
+            if (arr == null) return null;
+            for (StatusBarNotification sbn : arr) {
+                if (sbn == null || sbn.getNotification() == null) continue;
+                Bundle ex = sbn.getNotification().extras;
+                if (ex == null) continue;
+                Object tok = ex.get("android.mediaSession");
+                if (tok instanceof android.media.session.MediaSession.Token) {
+                    android.media.session.MediaController mc =
+                            new android.media.session.MediaController(ctx, (android.media.session.MediaSession.Token) tok);
+                    if (mc.getMetadata() != null) return mc;
+                }
+            }
+        } catch (Throwable ignored) {}
+        return null;
+    }
+
     /** 主动拉取当前高德/百度/腾讯地图是否还有导航中通知（避免固定15秒无文本刷新就把副屏踢回主页） */
     public static boolean pollAmapNotifPresent() {
         try {

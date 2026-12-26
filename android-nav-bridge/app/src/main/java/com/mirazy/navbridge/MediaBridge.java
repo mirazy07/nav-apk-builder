@@ -72,7 +72,19 @@ public class MediaBridge {
             NavStore.musicVolPct = readVolumePct(ctx);
             MediaSessionManager msm = manager(ctx);
             if (msm == null) return;
-            List<MediaController> ctrls = msm.getActiveSessions(listener);
+            List<MediaController> ctrls = null;
+            try {
+                ctrls = msm.getActiveSessions(listener);
+            } catch (Throwable t1) {
+                lastDiag = "会话接口受限，尝试通知媒体令牌兜底";
+            }
+            if (ctrls == null || ctrls.isEmpty()) {
+                MediaController nc = NavNotificationListener.findMediaControllerFromNotif(ctx);
+                if (nc != null) {
+                    ctrls = new java.util.ArrayList<MediaController>();
+                    ctrls.add(nc);
+                }
+            }
             MediaController best = null;
             if (ctrls != null) {
                 for (MediaController c : ctrls) {
@@ -176,7 +188,12 @@ public class MediaBridge {
             }
             MediaSessionManager msm = manager(ctx);
             if (msm == null) return;
-            List<MediaController> ctrls = msm.getActiveSessions(listener);
+            List<MediaController> ctrls = null;
+            try { ctrls = msm.getActiveSessions(listener); } catch (Throwable ignored) {}
+            if (ctrls == null || ctrls.isEmpty()) {
+                MediaController nc = NavNotificationListener.findMediaControllerFromNotif(ctx);
+                if (nc != null) { ctrls = new java.util.ArrayList<MediaController>(); ctrls.add(nc); }
+            }
             if (ctrls == null || ctrls.isEmpty()) { lastCmdDiag = "控制失败：手机上没有活跃的音乐播放器"; return; }
             MediaController best = null;
             for (MediaController c : ctrls) {
