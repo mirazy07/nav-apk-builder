@@ -27,7 +27,8 @@ public class BleProtocol {
     public static final byte TYPE_MEDIA_STATE = (byte) 0x1A; // 手机 -> 副屏：媒体进度/时长/音量
     public static final byte TYPE_BOARD_CFG = (byte) 0x1B;   // 手机 -> 副屏：显示配置（主题/亮度/北朝上/走过路线/图层）      // 手机 -> 副屏：页面控制（0关天气 1开天气 2切子页）
     public static final byte TYPE_PANEL_REQ = (byte) 0x20;   // 副屏 -> 手机：UTF-8 短指令 POI|关键词 / SEL|i / START|i|m / MODE|m
-    public static final byte TYPE_ROUTE_OPTS = (byte) 0x21;  // 手机 -> 副屏：选路线候选包（58B 内二进制）
+    public static final byte TYPE_ROUTE_OPTS = (byte) 0x21;  // 手机 -> 副屏：选路线候选包（4 + count*18B + 可选目的地名尾段）
+    public static final byte TYPE_POI_LIST = (byte) 0x23;    // 手机 -> 副屏：选路线具体目的地候选列表（最多 4 项）
 
     public static int crc16(byte[] data, int off, int len) {
         int crc = 0xFFFF;

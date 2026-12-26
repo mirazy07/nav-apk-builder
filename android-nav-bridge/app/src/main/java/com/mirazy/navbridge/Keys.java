@@ -75,6 +75,7 @@ public final class Keys {
         catch (Throwable t) { bad.append("地图:").append(t.getClass().getSimpleName()).append(' '); }
         try { AMapLocationClient.setApiKey(k); ok.append("定位 "); }
         catch (Throwable t) { bad.append("定位 ").append(t.getClass().getSimpleName()).append(' '); }
+        try { ServiceSettings.updatePrivacyShow(app, true, true); ServiceSettings.updatePrivacyAgree(app, true); } catch (Throwable ignored) {}
         try { ServiceSettings.getInstance().setApiKey(k); ok.append("搜索 "); }
         catch (Throwable t) { bad.append("搜索 ").append(t.getClass().getSimpleName()).append(' '); }
         try {

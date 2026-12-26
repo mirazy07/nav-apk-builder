@@ -22,6 +22,11 @@ import android.os.Bundle;
 import android.os.IBinder;
 import android.os.PowerManager;
 
+import com.amap.api.services.core.LatLonPoint;
+import com.amap.api.services.core.PoiItem;
+import com.amap.api.services.poisearch.PoiResult;
+import com.amap.api.services.poisearch.PoiSearch;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -35,8 +40,11 @@ import java.net.NetworkInterface;
 import java.net.Proxy;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Enumeration;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -296,63 +304,213 @@ public class BridgeService extends Service {
         t.start();
     }
 
+    // 仅保存在内存中的最近一次搜索结果（铁律：不做收藏/常用目的地持久化）
+    private final List<AmapNav.Poi> lastPoiChoices = new ArrayList<>();
+    private int lastPoiSelIdx = 0;
+    private double lastDestLonGcj = 0, lastDestLatGcj = 0;
+    private String lastDestName = "";
+
+    /** 把状态文本回传副屏选路线页底部状态栏（同时走 HTTP 直达，副屏无需等轮询） */
+    private void pushBoardStatus(String s) {
+        final String txt = RouteCandidates.utf8Prefix(s, 84);
+        NavStore.lastPanelCmdMsg = txt;
+        if (netExec == null || txt.length() == 0) return;
+        netExec.submit(new Runnable() {
+            @Override public void run() {
+                httpGetBoardNow("/routeopts?msg=" + encodeUrl(txt));
+            }
+        });
+    }
+
+    private void pushPoiListToBoard(final List<AmapNav.Poi> pois, final int selIdx) {
+        if (pois == null || pois.isEmpty()) return;
+        double refLatGcj = 0, refLonGcj = 0;
+        try {
+            if (NavStore.lat != 0) {
+                double[] gcj = ChinaCoord.wgsToGcj(NavStore.lon, NavStore.lat);
+                refLonGcj = gcj[0]; refLatGcj = gcj[1];
+            }
+        } catch (Throwable ignored) {}
+        final byte[] pkt = RouteCandidates.packPoisForBoard(pois, selIdx, refLatGcj, refLonGcj);
+        try {
+            if (bleClient != null && bleClient.isReady()) bleClient.sendTyped(BleProtocol.TYPE_POI_LIST, pkt, true);
+        } catch (Throwable ignored) {}
+        if (netExec != null) netExec.submit(new Runnable() {
+            @Override public void run() { postWifiBytesNow("/poilist", pkt); }
+        });
+    }
+
+    private List<AmapNav.Poi> searchPoisViaSdk(String kw, double latGcj, double lonGcj, boolean aroundBound, StringBuilder errOut) {
+        List<AmapNav.Poi> out = new ArrayList<>();
+        try {
+            Keys.apply(this);
+        } catch (Throwable ignored) {}
+        for (int pass = 0; pass < 2 && out.isEmpty(); pass++) {
+            try {
+                PoiSearch.Query q = new PoiSearch.Query(kw, "", "");
+                q.setPageSize(8);
+                if (pass == 0 && aroundBound && latGcj != 0) {
+                    LatLonPoint center = new LatLonPoint(latGcj, lonGcj);
+                    q.setLocation(center);
+                    q.setDistanceSort(true);
+                    q.setBound(new PoiSearch.SearchBound(center, 10000, true));
+                } else {
+                    q.setCityLimit(false);
+                }
+                PoiSearch ps = new PoiSearch(getApplicationContext(), q);
+                PoiResult res = ps.searchPOI();
+                List<PoiItem> arr = (res != null) ? res.getPois() : null;
+                if (arr != null) {
+                    for (PoiItem it : arr) {
+                        if (it == null || it.getTitle() == null) continue;
+                        LatLonPoint ll = it.getLatLonPoint();
+                        if (ll == null) continue;
+                        AmapNav.Poi p = new AmapNav.Poi();
+                        p.name = it.getTitle();
+                        p.addr = it.getSnippet() != null ? it.getSnippet() : "";
+                        p.lonGcj = ll.getLongitude();
+                        p.latGcj = ll.getLatitude();
+                        out.add(p);
+                        if (out.size() >= 8) break;
+                    }
+                }
+            } catch (Throwable t) {
+                if (errOut != null && errOut.length() == 0) errOut.append(t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName());
+            }
+        }
+        return out;
+    }
+
+    private List<AmapNav.Poi> searchPoisForBoard(String kw, double gLat, double gLon, StringBuilder errOut) {
+        String webKey = getSharedPreferences("navbridge", MODE_PRIVATE).getString("amap_key", "").trim();
+        double[] gcj = ChinaCoord.wgsToGcj(gLon, gLat);
+        List<AmapNav.Poi> merged = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        String webErr = "";
+        if (webKey.length() > 0) {
+            try {
+                List<AmapNav.Poi> a = AmapNav.searchPoiAround(webKey, kw, gcj[0], gcj[1], 5);
+                if (a != null) for (AmapNav.Poi p : a) {
+                    if (p != null && p.name != null && seen.add(p.name)) merged.add(p);
+                }
+            } catch (Exception e) { webErr = e.getMessage() != null ? e.getMessage() : "Web搜索异常"; }
+            if (merged.size() < 4) {
+                try {
+                    List<AmapNav.Poi> b = AmapNav.searchPoi(webKey, kw);
+                    if (b != null) for (AmapNav.Poi p : b) {
+                        if (merged.size() >= 4) break;
+                        if (p != null && p.name != null && seen.add(p.name)) merged.add(p);
+                    }
+                } catch (Exception e) { if (webErr.length() == 0) webErr = e.getMessage(); }
+            }
+        } else {
+            webErr = "未填Web Key";
+        }
+        if (merged.size() == 0 && Keys.hasSdkKey(this)) {
+            StringBuilder sdkErr = new StringBuilder();
+            List<AmapNav.Poi> s = searchPoisViaSdk(kw, gcj[1], gcj[0], true, sdkErr);
+            for (AmapNav.Poi p : s) {
+                if (merged.size() >= 4) break;
+                if (p.name != null && seen.add(p.name)) merged.add(p);
+            }
+            if (merged.isEmpty() && sdkErr.length() > 0 && errOut != null) errOut.append(sdkErr);
+        }
+        if (merged.isEmpty() && errOut != null && errOut.length() == 0 && webErr.length() > 0) errOut.append(webErr);
+        if (merged.size() > 4) merged = new ArrayList<>(merged.subList(0, 4));
+        return merged;
+    }
+
+    private void computeAndPushForDest(final double dLonGcj, final double dLatGcj, final String dName) {
+        String webKey = getSharedPreferences("navbridge", MODE_PRIVATE).getString("amap_key", "").trim();
+        lastDestLonGcj = dLonGcj; lastDestLatGcj = dLatGcj; lastDestName = dName;
+        double gLat = NavStore.lat, gLon = NavStore.lon;
+        if (!NavStore.hasGps || gLat == 0) {
+            pushBoardStatus("手机 GPS 定位未就绪，无法算路");
+            return;
+        }
+        final String cleanDest = RouteCandidates.utf8Prefix(dName, 45);
+        pushBoardStatus("目的地：" + cleanDest + "，算路中…");
+        RouteCandidates.computeAsync(this, webKey, RouteCandidates.modeStr(panelModeCode), gLat, gLon,
+                dLonGcj, dLatGcj, cleanDest, true, new RouteCandidates.RouteComputeListener() {
+                    @Override public void onDone(List<AmapNav.RoutePlan> plans, String msg) {
+                        if (plans != null && !plans.isEmpty()) {
+                            int sel = NavStore.selectedCandIdx;
+                            byte[] pkt = RouteCandidates.packForBoard(plans, sel, panelModeCode, cleanDest);
+                            pushRouteOptionsBinary(pkt, true);
+                            pushBoardStatus("目的地：" + cleanDest + " · " + plans.size() + "条路线已出");
+                        } else {
+                            String m = msg != null ? msg : "算路失败";
+                            pushBoardStatus("算路失败：" + m);
+                        }
+                    }
+                });
+    }
+
     private void execPanelCmdNow(String cmd) {
         try {
             String[] parts = cmd.split("\\|", -1);
             String head = parts[0].trim().toUpperCase(java.util.Locale.US);
-            String webKey = getSharedPreferences("navbridge", MODE_PRIVATE).getString("amap_key", "").trim();
-            if ("POI".equals(head) && parts.length >= 2) {
+            if ("POI".equals(head) || "DEST".equals(head)) {
+                if (parts.length < 2 || parts[1].trim().length() == 0) return;
                 String kw = parts[1].trim();
                 lastPoiKeyword = kw;
-                String mode = RouteCandidates.modeStr(panelModeCode);
+                pushBoardStatus("手机正在搜索「" + kw + "」…");
                 double gLat = NavStore.lat, gLon = NavStore.lon;
                 boolean hasLoc = NavStore.hasGps || (System.currentTimeMillis() - NavStore.lastGpsTs < 600000L);
                 if (!hasLoc) {
                     ensureLoopsRunning();
-                    Thread.sleep(1200);
+                    Thread.sleep(1500);
                     hasLoc = NavStore.hasGps;
                     gLat = NavStore.lat; gLon = NavStore.lon;
                 }
                 if (!hasLoc || gLat == 0) {
-                    NavStore.lastPoiResultText = "尚未获取手机定位，无法搜周边「" + kw + "」";
-                    NavStore.lastPanelCmdMsg = NavStore.lastPoiResultText;
+                    NavStore.lastPoiResultText = "尚未获取手机定位，无法搜「" + kw + "」";
+                    pushBoardStatus("手机定位未就绪：请先开启手机定位/GPS");
                     return;
                 }
-                double[] gcj = ChinaCoord.wgsToGcj(gLon, gLat);
-                List<AmapNav.Poi> pois;
-                try {
-                    pois = AmapNav.searchPoiAround(webKey, kw, gcj[0], gcj[1], 5);
-                    if (pois.isEmpty()) pois = AmapNav.searchPoi(webKey, kw);
-                } catch (Exception e) {
-                    NavStore.lastPoiResultText = "搜索「" + kw + "」失败：" + e.getMessage();
-                    NavStore.lastPanelCmdMsg = NavStore.lastPoiResultText;
+                StringBuilder errOut = new StringBuilder();
+                List<AmapNav.Poi> pois = searchPoisForBoard(kw, gLat, gLon, errOut);
+                if (pois.isEmpty()) {
+                    String em = errOut.length() > 0 ? "（" + RouteCandidates.utf8Prefix(errOut.toString(), 40) + "）" : "";
+                    NavStore.lastPoiResultText = "未找到「" + kw + "」" + em;
+                    pushBoardStatus("未找到「" + kw + "」" + em);
                     return;
                 }
-                if (pois == null || pois.isEmpty()) {
-                    NavStore.lastPoiResultText = "附近 5km 未找到「" + kw + "」";
-                    NavStore.lastPanelCmdMsg = NavStore.lastPoiResultText;
+                synchronized (lastPoiChoices) {
+                    lastPoiChoices.clear();
+                    lastPoiChoices.addAll(pois);
+                }
+                lastPoiSelIdx = 0;
+                pushPoiListToBoard(pois, 0);
+                NavStore.lastPoiResultText = "找到 " + pois.size() + " 个候选目的地，副屏可切换";
+                // 先立即给首选目的地的 3 条路线（绝不让用户干等），副屏同时弹出其它目的地供一键切换
+                computeAndPushForDest(pois.get(0).lonGcj, pois.get(0).latGcj, pois.get(0).name);
+            } else if ("GO".equals(head) || "POI_SEL".equals(head)) {
+                int i = parts.length >= 2 ? Integer.parseInt(parts[1].trim()) : -1;
+                AmapNav.Poi p = null;
+                synchronized (lastPoiChoices) {
+                    if (i >= 0 && i < lastPoiChoices.size()) p = lastPoiChoices.get(i);
+                }
+                if (p == null) {
+                    pushBoardStatus("该目的地候选已过期，请重新搜索");
                     return;
                 }
-                StringBuilder poiSb = new StringBuilder("附近找到 ");
-                poiSb.append(pois.size()).append(" 个「").append(kw).append("」，首选：").append(pois.get(0).name);
-                NavStore.lastPoiResultText = poiSb.toString();
-                AmapNav.Poi target = pois.get(0);
-                NavStore.lastPanelCmdMsg = "已为副屏找到「" + target.name + "」，正在算多候选路线…";
-                RouteCandidates.computeAsync(this, webKey, mode, gLat, gLon, target.lonGcj, target.latGcj,
-                        kw + "·" + target.name, true, new RouteCandidates.RouteComputeListener() {
-                            @Override public void onDone(List<AmapNav.RoutePlan> plans, String msg) {
-                                NavStore.lastPanelCmdMsg = msg + " · 可在副屏选路线或点开始导航";
-                                byte[] pkt = RouteCandidates.packForBoard(plans, NavStore.selectedCandIdx, panelModeCode);
-                                pushRouteOptionsBinary(pkt, true);
-                            }
-                        });
+                lastPoiSelIdx = i;
+                computeAndPushForDest(p.lonGcj, p.latGcj, p.name);
+            } else if ("HELLO".equals(head)) {
+                if (NavStore.candidates != null && !NavStore.candidates.isEmpty()) {
+                    pushCandidatesToBoard();
+                    pushBoardStatus("目的地：" + (NavStore.candDestName.length() > 0 ? NavStore.candDestName : "已选目的地"));
+                } else {
+                    pushBoardStatus("手机已连接：点上方分类搜周边，或在手机APP搜目的地");
+                }
             } else if ("SEL".equals(head) && parts.length >= 2) {
                 try {
                     int i = Integer.parseInt(parts[1].trim());
                     if (i >= 0 && i < NavStore.candidates.size()) {
                         NavStore.selectedCandIdx = i;
                         pushCandidatesToBoard();
-                        NavStore.lastPanelCmdMsg = "副屏选中第 " + (i + 1) + " 条路线";
+                        pushBoardStatus("已选中第 " + (i + 1) + " 条路线，点右下角开始导航");
                     }
                 } catch (Exception ignored) {}
             } else if ("MODE".equals(head) && parts.length >= 2) {
@@ -360,9 +518,13 @@ public class BridgeService extends Service {
                 try { mc = Integer.parseInt(parts[1].trim()); } catch (Exception ignored) {}
                 if (mc < 0 || mc > 2) mc = 0;
                 panelModeCode = mc;
-                NavStore.lastPanelCmdMsg = "副屏切换出行方式：" + (mc == 1 ? "骑行" : (mc == 2 ? "步行" : "驾车")) + "（默认保持驾车不降级摩托）";
-                if (lastPoiKeyword.length() > 0 && NavStore.hasGps) {
-                    execPanelCmdNow("POI|" + lastPoiKeyword);
+                String cn = mc == 1 ? "骑行" : (mc == 2 ? "步行" : "驾车");
+                if (lastDestLonGcj != 0 && lastDestLatGcj != 0) {
+                    pushBoardStatus("已切到" + cn + "，重算到「" + lastDestName + "」…");
+                    computeAndPushForDest(lastDestLonGcj, lastDestLatGcj, lastDestName);
+                } else {
+                    pushBoardStatus("已切换" + cn + "模式，请选择目的地");
+                    if (lastPoiKeyword.length() > 0) execPanelCmdNow("POI|" + lastPoiKeyword);
                 }
             } else if ("START".equals(head) && parts.length >= 2) {
                 int idx = 0;
@@ -372,15 +534,17 @@ public class BridgeService extends Service {
                 }
                 if (idx < 0 || idx >= NavStore.candidates.size()) idx = NavStore.selectedCandIdx;
                 if (idx < 0 || idx >= NavStore.candidates.size()) {
-                    NavStore.lastPanelCmdMsg = "副屏请求开始导航，但当前无候选路线";
+                    pushBoardStatus("当前无候选路线，请先选择目的地");
                     return;
                 }
                 AmapNav.RoutePlan rp = NavStore.candidates.get(idx);
                 NavStore.selectedCandIdx = idx;
                 startCandidateTrackerNav(rp);
+                String dn = NavStore.candDestName.length() > 0 ? NavStore.candDestName : lastDestName;
+                pushBoardStatus("已开始导航到「" + (dn.length() > 0 ? dn : "目的地") + "」");
             }
         } catch (Throwable t) {
-            NavStore.lastPanelCmdMsg = "处理副屏指令异常: " + t.getMessage();
+            pushBoardStatus("处理异常：" + (t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName()));
         }
     }
 

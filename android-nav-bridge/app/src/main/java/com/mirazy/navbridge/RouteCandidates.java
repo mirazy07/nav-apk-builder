@@ -142,19 +142,46 @@ public final class RouteCandidates {
         BridgeService.pushCandidatesToBoard();
     }
 
+    /** 按 UTF-8 完整码点安全截断到 maxBytes 以内（不截出半个汉字） */
+    public static String utf8Prefix(String s, int maxBytes) {
+        if (s == null) return "";
+        String t = s.replace('\r', ' ').replace('\n', ' ').replace('|', '/').trim();
+        StringBuilder sb = new StringBuilder();
+        int bytes = 0;
+        for (int i = 0; i < t.length(); ) {
+            int cp = t.codePointAt(i);
+            int cl = Character.charCount(cp);
+            String cs = new String(Character.toChars(cp));
+            int bl = cs.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+            if (bytes + bl > maxBytes) break;
+            sb.append(cs);
+            bytes += bl;
+            i += cl;
+        }
+        return sb.toString();
+    }
+
+    public static byte[] packForBoard(List<AmapNav.RoutePlan> list, int selIdx, int modeCodeVal) {
+        return packForBoard(list, selIdx, modeCodeVal, NavStore.candDestName);
+    }
+
     /**
      * 打包成副屏选路线面板约定的二进制格式：
      * [1, count, sel, mode] + count * 18B [time_min u16, dist_100m u16, lights u8, n u8, 6*(x,y) u8]
+     * 尾部追加可选目的地名：[dest_len u8, dest_utf8(<=63B)]，旧固件忽略尾段完全兼容。
      */
-    public static byte[] packForBoard(List<AmapNav.RoutePlan> list, int selIdx, int modeCodeVal) {
+    public static byte[] packForBoard(List<AmapNav.RoutePlan> list, int selIdx, int modeCodeVal, String destName) {
         int cnt = list == null ? 0 : Math.min(3, list.size());
         if (selIdx < 0) selIdx = 0;
         if (cnt > 0 && selIdx >= cnt) selIdx = 0;
-        byte[] out = new byte[4 + cnt * 18];
+        byte[] db = utf8Prefix(destName, 63).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] out = new byte[4 + cnt * 18 + 1 + db.length];
         out[0] = 1;
         out[1] = (byte) cnt;
         out[2] = (byte) selIdx;
         out[3] = (byte) modeCodeVal;
+        out[4 + cnt * 18] = (byte) db.length;
+        System.arraycopy(db, 0, out, 4 + cnt * 18 + 1, db.length);
         // 统一用所有候选路线的公共外接框归一化，保证副屏预览里多条路线在同一坐标系下对比形状与绕路幅度
         double minX = Double.MAX_VALUE, maxX = -Double.MAX_VALUE, minY = Double.MAX_VALUE, maxY = -Double.MAX_VALUE;
         int n = 6;
@@ -193,6 +220,35 @@ public final class RouteCandidates {
                 out[off + 6 + k * 2] = (byte) Math.max(0, Math.min(255, nx));
                 out[off + 7 + k * 2] = (byte) Math.max(0, Math.min(255, ny));
             }
+        }
+        return out;
+    }
+
+    /** 目的地候选列表打包：[1, sel, cnt] + cnt * ([dist_100m u16, name_len u8, name_utf8<=44B])，最多 4 项 */
+    public static byte[] packPoisForBoard(List<AmapNav.Poi> pois, int selIdx, double refLatGcj, double refLonGcj) {
+        int cnt = pois == null ? 0 : Math.min(4, pois.size());
+        if (selIdx < 0 || selIdx >= cnt) selIdx = 0;
+        byte[][] names = new byte[cnt][];
+        int total = 3;
+        for (int i = 0; i < cnt; i++) {
+            names[i] = utf8Prefix(pois.get(i).name, 44).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            total += 3 + names[i].length;
+        }
+        byte[] out = new byte[total];
+        out[0] = 1;
+        out[1] = (byte) selIdx;
+        out[2] = (byte) cnt;
+        int off = 3;
+        for (int i = 0; i < cnt; i++) {
+            AmapNav.Poi p = pois.get(i);
+            double mLat = 111320.0, mLon = 111320.0 * Math.cos(Math.toRadians(p.latGcj));
+            double distM = (refLatGcj != 0) ? Math.hypot((p.lonGcj - refLonGcj) * mLon, (p.latGcj - refLatGcj) * mLat) : 0;
+            int d100 = Math.max(0, Math.min(65535, (int) Math.round(distM / 100.0)));
+            out[off] = (byte) (d100 & 0xff);
+            out[off + 1] = (byte) ((d100 >> 8) & 0xff);
+            out[off + 2] = (byte) names[i].length;
+            System.arraycopy(names[i], 0, out, off + 3, names[i].length);
+            off += 3 + names[i].length;
         }
         return out;
     }
