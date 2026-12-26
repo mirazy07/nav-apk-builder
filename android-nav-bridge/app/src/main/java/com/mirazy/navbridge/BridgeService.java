@@ -311,11 +311,18 @@ public class BridgeService extends Service {
     private double lastDestLonGcj = 0, lastDestLatGcj = 0;
     private String lastDestName = "";
 
-    /** 把状态文本回传副屏选路线页底部状态栏（同时走 HTTP 直达，副屏无需等轮询） */
+    /** 把状态文本回传副屏选路线页底部状态栏（BLE 0x24 直达为主 + Wi-Fi HTTP 双保险） */
     private void pushBoardStatus(String s) {
         final String txt = RouteCandidates.utf8Prefix(s, 84);
         NavStore.lastPanelCmdMsg = txt;
-        if (netExec == null || txt.length() == 0) return;
+        if (txt.length() == 0) return;
+        // 1) BLE 直达：手机不在副屏同一 Wi-Fi（用流量/不同网段/路由隔离）时也能秒回执，杜绝误报「手机未回应」
+        try {
+            if (bleClient != null && bleClient.isReady()) {
+                bleClient.sendTyped(BleProtocol.TYPE_RP_STATUS, txt.getBytes(StandardCharsets.UTF_8), true);
+            }
+        } catch (Throwable ignored) {}
+        if (netExec == null) return;
         netExec.submit(new Runnable() {
             @Override public void run() {
                 httpGetBoardNow("/routeopts?msg=" + encodeUrl(txt));

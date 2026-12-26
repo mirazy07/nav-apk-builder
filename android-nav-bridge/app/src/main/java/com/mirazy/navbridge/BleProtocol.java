@@ -29,6 +29,7 @@ public class BleProtocol {
     public static final byte TYPE_PANEL_REQ = (byte) 0x20;   // 副屏 -> 手机：UTF-8 短指令 POI|关键词 / SEL|i / START|i|m / MODE|m
     public static final byte TYPE_ROUTE_OPTS = (byte) 0x21;  // 手机 -> 副屏：选路线候选包（4 + count*18B + 可选目的地名尾段）
     public static final byte TYPE_POI_LIST = (byte) 0x23;    // 手机 -> 副屏：选路线具体目的地候选列表（最多 4 项）
+    public static final byte TYPE_RP_STATUS = (byte) 0x24;   // 手机 -> 副屏：选路线状态文本 UTF-8（BLE 直达，免依赖 Wi-Fi HTTP）
 
     public static int crc16(byte[] data, int off, int len) {
         int crc = 0xFFFF;
