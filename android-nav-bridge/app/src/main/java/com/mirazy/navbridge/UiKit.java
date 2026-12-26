@@ -135,8 +135,13 @@ public final class UiKit {
         b.setTextSize(sizeSp);
         b.setTypeface(font(true));
         b.setAllCaps(false);
-        b.setMinHeight(dp(ctx, 44));
-        b.setPadding(dp(ctx, 12), dp(ctx, 9), dp(ctx, 14), dp(ctx, 10));
+        b.setGravity(Gravity.CENTER);
+        b.setSingleLine(true);
+        b.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        b.setIncludeFontPadding(false);
+        b.setMinHeight(0);
+        b.setMinimumHeight(0);
+        b.setPadding(dp(ctx, 8), 0, dp(ctx, 8), dp(ctx, 3));
         styleButton(b, null, tone, ctx);
         b.setOnTouchListener(new View.OnTouchListener() {
             @Override public boolean onTouch(View v, MotionEvent ev) {
@@ -150,7 +155,7 @@ public final class UiKit {
             }
         });
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 44));
         lp.topMargin = dp(ctx, 8);
         b.setLayoutParams(lp);
         return b;
@@ -221,14 +226,15 @@ public final class UiKit {
         e.setHint(hint);
         e.setText(value == null ? "" : value);
         e.setSingleLine(true);
+        e.setGravity(Gravity.CENTER_VERTICAL);
         e.setTextSize(14);
         e.setTypeface(font(false));
         e.setTextColor(TEXT_HI);
         e.setHintTextColor(TEXT_QUIET);
         e.setBackground(shapeStroke(Color.WHITE, BORDER, dp(ctx, 8), 2));
-        e.setPadding(dp(ctx, 12), dp(ctx, 10), dp(ctx, 12), dp(ctx, 10));
+        e.setPadding(dp(ctx, 12), 0, dp(ctx, 12), 0);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 44));
         lp.topMargin = dp(ctx, 8);
         lp.bottomMargin = dp(ctx, 2);
         lp.rightMargin = dp(ctx, 3);

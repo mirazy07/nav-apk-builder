@@ -198,7 +198,7 @@ public class BridgeService extends Service {
         }
     }
 
-    /** 推送候选路线二进制包到副屏选路线页（BLE 0x21 + 同 WiFi HTTP POST /routeopts?open=1 双通道） */
+    /** 推送候选路线二进制包到副屏（BLE 0x21 + 同 WiFi HTTP POST /routeopts 静默同步，绝不打开选路页） */
     public void pushRouteOptionsBinary(final byte[] pkt, final boolean openPage) {
         if (pkt == null) return;
         try {
@@ -209,16 +209,15 @@ public class BridgeService extends Service {
         if (netExec != null) {
             netExec.submit(new Runnable() {
                 @Override public void run() {
-                    postWifiBytesNow(openPage ? "/routeopts?open=1" : "/routeopts", pkt);
+                    postWifiBytesNow("/routeopts", pkt);  // 副屏不做选择，同步候选绝不带 open 参数
                 }
             });
         }
     }
 
     public void openRoutePickerOnBoard() {
-        netExec.submit(new Runnable() {
-            @Override public void run() { httpGetBoardNow("/routeopts?open=1"); }
-        });
+        // 产品铁律：副屏不做任何路线选择，只静默同步候选状态，绝不请求打开选路页
+        pushCandidatesToBoard();
     }
 
     public static void pushCandidatesToBoard() {
@@ -538,7 +537,7 @@ public class BridgeService extends Service {
                 // 借鉴 esp32_Navigation AmapShare/RoutePlanActivity：反推高德 App 导航并开启同步镜像
                 double dLat = NavStore.candDestLatGcj != 0 ? NavStore.candDestLatGcj : lastDestLatGcj;
                 double dLon = NavStore.candDestLonGcj != 0 ? NavStore.candDestLonGcj : lastDestLonGcj;
-                String dn = NavStore.candDestName.length() > 0 ? NavStore.candDestName : lastDestName;
+                String dn = (dLat != 0 && NavStore.candDestName.length() > 0) ? NavStore.candDestName : lastDestName;
                 if (dn.length() == 0) dn = "目的地";
                 String uri;
                 if (dLat != 0 && dLon != 0) {
@@ -546,7 +545,7 @@ public class BridgeService extends Service {
                             + encodeUrl(dn) + "&lat=" + dLat + "&lon=" + dLon + "&dev=0&style=2";
                 } else {
                     uri = "androidamap://navi?sourceApplication=com.mirazy.navbridge&keyword="
-                            + encodeUrl(dn) + "&dev=1&style=2";
+                            + encodeUrl(dn) + "&style=2";
                 }
                 try {
                     android.content.Intent it = new android.content.Intent(android.content.Intent.ACTION_VIEW,
@@ -860,7 +859,12 @@ public class BridgeService extends Service {
     private static long aiAlertLastNotifMs = 0L;
     private static String aiAlertLastNotifKey = "";
     private static int aiAlertLastState = -1;
+    private static int aiAlertFailCount = 0;
+    private static boolean aiAlertOfflineNotified = false;
+    private static String aiAlertLastWorkNotifTask = "";
+    private static long aiAlertLastWorkNotifMs = 0L;
     private static final String AI_ALERT_CH = "ai_task_alert_ch_v1";
+    private static final String AI_PROG_CH = "ai_task_progress_ch_v1";
 
     private void startAiAlertLoop() { startAiAlertLoopStatic(this); }
 
@@ -929,7 +933,7 @@ public class BridgeService extends Service {
             c.setUseCaches(false);
             int rc = c.getResponseCode();
             if (rc != 200) {
-                NavStore.aiAlertDiag = nowHms() + " 拉取HTTP " + rc + " (" + bip + ") | " + notifStatusText(app);
+                noteAiPollFailureStatic(app, "拉取HTTP " + rc + " (" + bip + ")");
                 return;
             }
             ByteArrayOutputStream bos = new ByteArrayOutputStream();
@@ -937,6 +941,8 @@ public class BridgeService extends Service {
             byte[] buf = new byte[512];
             int r;
             while (is != null && (r = is.read(buf)) > 0 && bos.size() < 8192) bos.write(buf, 0, r);
+            aiAlertFailCount = 0;
+            aiAlertOfflineNotified = false;
             JSONObject j = new JSONObject(new String(bos.toByteArray(), StandardCharsets.UTF_8));
             long seq = j.optLong("seq", 0L);
             int st = j.optInt("state", 0);
@@ -945,13 +951,41 @@ public class BridgeService extends Service {
             String md = j.optString("model", "");
             aiAlertState = st; aiAlertPct = pct; aiAlertName = nm; aiAlertModel = md;
 
+            int prevSt = aiAlertLastState;
             boolean first = (aiAlertLastSeq < 0L);
             boolean seqNew = (aiAlertLastSeq != seq);
             boolean stateJump = (aiAlertLastState != st);
             aiAlertLastSeq = seq;
             aiAlertLastState = st;
+            android.content.SharedPreferences sp = app.getSharedPreferences("navbridge", Context.MODE_PRIVATE);
+            long nowMs = System.currentTimeMillis();
+
             if (st != 1 && st != 3) {
-                NavStore.aiAlertDiag = nowHms() + " 拉取OK st=" + st + " · " + notifStatusText(app);
+                boolean notified = false;
+                if (st == 2) {
+                    boolean pushWorking = sp.getBoolean("ai_push_working", true);
+                    String taskKey = nm != null ? nm : "";
+                    if (pushWorking && (!taskKey.equals(aiAlertLastWorkNotifTask)) && (nowMs - aiAlertLastWorkNotifMs > 45000L)) {
+                        aiAlertLastWorkNotifTask = taskKey;
+                        aiAlertLastWorkNotifMs = nowMs;
+                        String res = postAiCustomNotificationStatic(app, 4104, AI_PROG_CH, "AI 任务进度提醒", false,
+                                "AI 开始处理任务", (nm != null && nm.length() > 0 ? nm : "任务进行中") + "（模型：" + md + "）", 0xFF3B82F6);
+                        notified = true;
+                        NavStore.aiAlertDiag = nowHms() + " 工作中提醒:" + res;
+                    }
+                } else if (st == 0) {
+                    aiAlertLastWorkNotifTask = "";
+                    boolean pushIdle = sp.getBoolean("ai_push_idle", true);
+                    if (pushIdle && !first && prevSt != 0 && prevSt != -1) {
+                        String res = postAiCustomNotificationStatic(app, 4105, AI_PROG_CH, "AI 任务进度提醒", false,
+                                "无进行中的 AI 任务", (nm != null && nm.length() > 0 && !nm.equals("暂无进行中的任务") ? nm : "AI 已空闲，当前未检测到运行中的任务"), 0xFF6B7280);
+                        notified = true;
+                        NavStore.aiAlertDiag = nowHms() + " 空闲提醒:" + res;
+                    }
+                }
+                if (!notified) {
+                    NavStore.aiAlertDiag = nowHms() + " 拉取OK st=" + st + " · " + notifStatusText(app);
+                }
                 return;
             }
             if (first || seqNew || stateJump) aiAlertCardSeq = System.currentTimeMillis();
@@ -961,7 +995,6 @@ public class BridgeService extends Service {
             if (first && st == 1) want = true;
             else if (stateJump) want = true;
             else if (seqNew && !key.equals(aiAlertLastNotifKey)) want = true;
-            long nowMs = System.currentTimeMillis();
             if (want && (nowMs - aiAlertLastNotifMs > 3500L)) {
                 aiAlertLastNotifKey = key;
                 aiAlertLastNotifMs = nowMs;
@@ -971,7 +1004,7 @@ public class BridgeService extends Service {
                 NavStore.aiAlertDiag = nowHms() + " 拉取OK st=" + st + " · " + notifStatusText(app);
             }
         } catch (Throwable t) {
-            NavStore.aiAlertDiag = nowHms() + " 拉取失败:" + t.getMessage() + " (" + bip + ")";
+            noteAiPollFailureStatic(app, "拉取失败:" + t.getMessage());
         } finally {
             if (c != null) c.disconnect();
         }
@@ -986,43 +1019,65 @@ public class BridgeService extends Service {
         return res;
     }
 
+    private static void noteAiPollFailureStatic(Context app, String why) {
+        if (app == null) return;
+        aiAlertFailCount++;
+        NavStore.aiAlertDiag = nowHms() + " " + why + " (连续失败 " + aiAlertFailCount + ") · " + notifStatusText(app);
+        if (aiAlertFailCount >= 8 && !aiAlertOfflineNotified) {
+            aiAlertOfflineNotified = true;
+            postAiCustomNotificationStatic(app, 4106, AI_PROG_CH, "AI 任务进度提醒", false,
+                    "AI 状态检测失联提醒", "连续约 40 秒未拉到副屏 AI 状态：请检查手机与副屏同一 Wi-Fi，以及电脑 8766 监控脚本是否在运行。", 0xFFFF8A00);
+        }
+    }
+
     private static String postAiTaskNotificationStatic(Context ctx, int st, int pct, String nm, String md) {
+        String title = (st == 1) ? "AI 任务需要你来确认" : "AI 任务已完成";
+        String body = (nm != null && nm.length() > 0) ? nm : "当前任务";
+        String mds = (md != null && md.length() > 0) ? md : "WorkBuddy";
+        int color = (st == 1) ? 0xFFFF8A00 : 0xFF22C55E;
+        return postAiCustomNotificationStatic(ctx, st == 1 ? 4101 : 4102, AI_ALERT_CH, "AI 任务确认与完成提醒", true,
+                title, body, color, body + "\n模型：" + mds + " · 进度 " + pct + "%");
+    }
+
+    private static String postAiCustomNotificationStatic(Context ctx, int notifId, String chId, String chName,
+                                                          boolean highPriority, String title, String body, int color) {
+        return postAiCustomNotificationStatic(ctx, notifId, chId, chName, highPriority, title, body, color, body);
+    }
+
+    private static String postAiCustomNotificationStatic(Context ctx, int notifId, String chId, String chName,
+                                                          boolean highPriority, String title, String body, int color, String bigBody) {
         try {
             if (ctx == null) return "无上下文";
-            // BUGFIX: POST_NOTIFICATIONS runtime permission exists ONLY on Android 13+ (API 33).
-            // Old code checked SDK>=23 which silently blocked ALL notifications on Android 8-12.
             if (Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return "通知权限未授予";
             android.app.NotificationManager nmgr = (android.app.NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
             if (nmgr == null) return "NotificationManager为空";
             if (Build.VERSION.SDK_INT >= 24 && !nmgr.areNotificationsEnabled()) return "系统通知开关关闭";
             if (Build.VERSION.SDK_INT >= 26) {
-                NotificationChannel ch = new NotificationChannel(AI_ALERT_CH, "AI 任务确认与完成提醒", NotificationManager.IMPORTANCE_HIGH);
-                ch.enableVibration(true);
+                NotificationChannel ch = new NotificationChannel(chId, chName,
+                        highPriority ? NotificationManager.IMPORTANCE_HIGH : NotificationManager.IMPORTANCE_DEFAULT);
+                ch.enableVibration(highPriority);
                 ch.setShowBadge(true);
                 ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
                 nmgr.createNotificationChannel(ch);
-                NotificationChannel got = nmgr.getNotificationChannel(AI_ALERT_CH);
+                NotificationChannel got = nmgr.getNotificationChannel(chId);
                 if (got != null && got.getImportance() <= NotificationManager.IMPORTANCE_LOW) return "渠道被设为静默(请到通知设置调高)";
             }
             Intent it = new Intent(ctx, MainActivity.class);
             it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-            PendingIntent pi = PendingIntent.getActivity(ctx, 4101, it,
+            PendingIntent pi = PendingIntent.getActivity(ctx, notifId, it,
                     PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0));
-            String title = (st == 1) ? "AI 任务需要你来确认" : "AI 任务已完成";
-            String body = (nm != null && nm.length() > 0) ? nm : "当前任务";
-            String mds = (md != null && md.length() > 0) ? md : "WorkBuddy";
-            Notification.Builder nb = (Build.VERSION.SDK_INT >= 26) ? new Notification.Builder(ctx, AI_ALERT_CH) : new Notification.Builder(ctx);
+            Notification.Builder nb = (Build.VERSION.SDK_INT >= 26) ? new Notification.Builder(ctx, chId) : new Notification.Builder(ctx);
             nb.setSmallIcon(R.drawable.ic_stat_nav)
               .setContentTitle(title)
-              .setContentText(body)
-              .setStyle(new Notification.BigTextStyle().bigText(body + "\n模型：" + mds + " · 进度 " + pct + "%"))
-              .setPriority(Notification.PRIORITY_HIGH)
-              .setColor(st == 1 ? 0xFFFF8A00 : 0xFF22C55E)
+              .setContentText(bigBody.length() > 90 ? bigBody.substring(0, 90) : bigBody)
+              .setStyle(new Notification.BigTextStyle().bigText(bigBody))
+              .setPriority(highPriority ? Notification.PRIORITY_HIGH : Notification.PRIORITY_DEFAULT)
+              .setColor(color)
               .setCategory(Notification.CATEGORY_REMINDER)
               .setAutoCancel(true)
               .setContentIntent(pi);
-            if (Build.VERSION.SDK_INT < 26) nb.setDefaults(Notification.DEFAULT_SOUND | Notification.DEFAULT_VIBRATE);
-            nmgr.notify(st == 1 ? 4101 : 4102, nb.build());
+            if (Build.VERSION.SDK_INT < 26 && highPriority) nb.setDefaults(Notification.DEFAULT_SOUND | Notification.DEFAULT_VIBRATE);
+            nmgr.notify(notifId, nb.build());
             return "已发出";
         } catch (Throwable t) {
             return "异常:" + t.getMessage();

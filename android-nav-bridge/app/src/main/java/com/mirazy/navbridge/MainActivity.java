@@ -88,6 +88,9 @@ public class MainActivity extends Activity {
         }
     };
     private AmapNav.Poi selectedPoi = null;
+    private volatile boolean amapResolving = false;
+    private Button btnAiPushWorking = null;
+    private Button btnAiPushIdle = null;
     private AmapShare.Route shareRoute = null;
     private volatile boolean busy = false;
 
@@ -114,7 +117,7 @@ public class MainActivity extends Activity {
     private com.amap.api.maps.MapView sdkMapView = null;
     private com.amap.api.maps.AMap sdkAMap = null;
     private EditText extraDestInput, sdkKeyInput, rssInput, mp3UrlInput;
-    private LinearLayout extraPoiBox, candListBox, rideListBox;
+    private LinearLayout extraPoiBox, candListBox, rideListBox, mapOverviewBox, destCard;
     private TextView candSummaryText, sdkEngineText, mirrorExtraText, radioPodStatusText, callRideStatusText, mapHintText;
     private Button btnCandModeCar, btnCandModeBike, btnCandModeWalk, btnCallToggle, btnRideToggle, btnCruiseToggle;
     private String extraCandMode = "car";
@@ -235,7 +238,7 @@ public class MainActivity extends Activity {
         LinearLayout acRow = new LinearLayout(this);
         acRow.setGravity(Gravity.END);
         Button bAcOk = mkBtn("知道了", Color.rgb(80, 90, 105), 12);
-        acRow.addView(bAcOk, new LinearLayout.LayoutParams(dp(104), ViewGroup.LayoutParams.WRAP_CONTENT));
+        acRow.addView(bAcOk, new LinearLayout.LayoutParams(dp(104), dp(44)));
         aiAlertCard.addView(acRow);
         bAcOk.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
@@ -323,13 +326,13 @@ public class MainActivity extends Activity {
         chRow.setOrientation(LinearLayout.HORIZONTAL);
         btnBle = mkBtn("蓝牙 BLE（主用）", UiKit.ACCENT, 14);
         btnWifi = mkBtn("WiFi（备用）", UiKit.GLASS, 14);
-        LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(0, dp(44), 1);
         half.rightMargin = dp(6);
         chRow.addView(btnBle, half);
-        LinearLayout.LayoutParams half2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        LinearLayout.LayoutParams half2 = new LinearLayout.LayoutParams(0, dp(44), 1);
         half2.leftMargin = dp(6);
         chRow.addView(btnWifi, half2);
-        c1.addView(chRow);
+        c1.addView(chRow, rowLp());
 
         btnBle.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { setTransport("ble"); }
@@ -341,12 +344,12 @@ public class MainActivity extends Activity {
         LinearLayout btRow = new LinearLayout(this);
         btRow.setOrientation(LinearLayout.HORIZONTAL);
         Button bScan = mkBtn("扫描并连接副屏蓝牙", UiKit.GLASS, 14);
-        LinearLayout.LayoutParams br1 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 2);
+        LinearLayout.LayoutParams br1 = new LinearLayout.LayoutParams(0, dp(44), 2);
         br1.rightMargin = dp(6);
         btRow.addView(bScan, br1);
         Button bDisc = mkBtn("断开蓝牙", UiKit.GLASS, 14);
-        btRow.addView(bDisc, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        c1.addView(btRow);
+        btRow.addView(bDisc, new LinearLayout.LayoutParams(0, dp(44), 1));
+        c1.addView(btRow, rowLp());
 
         bScan.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { startBleFlow(); }
@@ -359,15 +362,15 @@ public class MainActivity extends Activity {
         ipRow.setOrientation(LinearLayout.HORIZONTAL);
         ipRow.setGravity(Gravity.CENTER_VERTICAL);
         ipInput = UiKit.input(this, "WiFi 备用时的副屏 IP", sp.getString("board_ip", "192.168.88.181"));
-        ipInput.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        ipInput.setLayoutParams(new LinearLayout.LayoutParams(0, dp(44), 1));
         ipRow.addView(ipInput);
         Button bPing = mkBtn("测副屏 WiFi", UiKit.ACCENT, 14);
-        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44));
         plp.leftMargin = dp(8);
         plp.topMargin = 0;
         bPing.setLayoutParams(plp);
         ipRow.addView(bPing);
-        c1.addView(ipRow);
+        c1.addView(ipRow, rowLp());
         bPing.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { pingBoardStatus(); }
         });
@@ -387,17 +390,13 @@ public class MainActivity extends Activity {
 
         LinearLayout kRow = new LinearLayout(this);
         Button bSaveKey = mkBtn("保存 Key", UiKit.GLASS, 14);
-        kRow.addView(bSaveKey);
-        kRow.addView(mkBtn("权限与省电设置", UiKit.GLASS, 14), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        View permBtn = kRow.getChildAt(1);
+        kRow.addView(bSaveKey, weightLp());
+        Button permBtn = mkBtn("权限与省电设置", UiKit.GLASS, 14);
+        kRow.addView(permBtn, weightLp());
         permBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { openPermAndBattery(); }
         });
-        LinearLayout.LayoutParams ksp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
-        ksp.leftMargin = dp(8);
-        kRow.getChildAt(0).setLayoutParams(ksp);
-        bSaveKey.setLayoutParams(ksp);
-        c2.addView(kRow);
+        c2.addView(kRow, rowLp());
         bSaveKey.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 sp.edit().putString("amap_key", keyInput.getText().toString().trim()).apply();
@@ -409,7 +408,8 @@ public class MainActivity extends Activity {
 
         // ③ 目的地与开始导航（归入「导航」Tab）
         root = root0;
-        LinearLayout c3 = UiKit.card(this, root, "一键导航 · 高德算路推副屏", 3);
+        LinearLayout c3 = UiKit.card(this, root, "高德同步与一键导航（已选终点直接可用）", 3);
+        destCard = c3;
         LinearLayout mRow = new LinearLayout(this);
         btnCar = mkBtn("驾车", UiKit.GLASS, 13);
         btnWalk = mkBtn("步行", UiKit.GLASS, 13);
@@ -419,7 +419,7 @@ public class MainActivity extends Activity {
         mRow.addView(btnWalk, weightLp());
         mRow.addView(btnBike, weightLp());
         mRow.addView(btnMotor, weightLp());
-        c3.addView(mRow);
+        c3.addView(mRow, rowLp());
         c3.addView(UiKit.hint(this, "默认驾车优先；算路失败可自动降级摩托/自行车，也可点上方手动指定出行方式。"));
         btnBike.setVisibility(View.VISIBLE);
         btnMotor.setVisibility(View.VISIBLE);
@@ -430,7 +430,7 @@ public class MainActivity extends Activity {
         btnMotor.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { setMode("motor"); } });
 
         btnMirror = mkBtn("", UiKit.GLASS, 14);
-        btnMirror.setLayoutParams(fullLp());
+        btnMirror.setLayoutParams(btnLp());
         c3.addView(btnMirror);
         refreshMirrorBtn();
         btnMirror.setOnClickListener(new View.OnClickListener() {
@@ -443,7 +443,7 @@ public class MainActivity extends Activity {
         mirrorBox.setBackground(UiKit.shapeStroke(0xFFFFFBEB, UiKit.BORDER, dp(8), 2));
         mirrorBox.setPadding(dp(10), dp(8), dp(10), dp(8));
         LinearLayout.LayoutParams mbl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        mbl.topMargin = dp(10); mbl.rightMargin = dp(3);
+        mbl.topMargin = dp(10); mbl.rightMargin = 0; mbl.leftMargin = 0;
         mirrorBox.setLayoutParams(mbl);
         c3.addView(mirrorBox);
 
@@ -459,7 +459,7 @@ public class MainActivity extends Activity {
         Button bReadNow = mkBtn("读取当前高德通知", UiKit.GLASS, 13);
         mrRow1.addView(bFixMirror, weightLp());
         mrRow1.addView(bReadNow, weightLp());
-        mirrorBox.addView(mrRow1);
+        mirrorBox.addView(mrRow1, rowLp());
         bFixMirror.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { repairMirrorSync(); }
         });
@@ -471,8 +471,8 @@ public class MainActivity extends Activity {
                 toast((conn ? "监听服务在线：" : "已请求系统重新绑定监听服务：") + NavStore.mirrorDiag);
             }
         });
-        Button bSelfTest = mkBtn("离线解析自检（9种高德格式 + 广告过滤）", UiKit.COIN_GOLD, 13);
-        bSelfTest.setLayoutParams(fullLp());
+        Button bSelfTest = mkBtn("离线解析自检（9种格式）", UiKit.COIN_GOLD, 13);
+        bSelfTest.setLayoutParams(btnLp());
         mirrorBox.addView(bSelfTest);
         bSelfTest.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
@@ -489,19 +489,27 @@ public class MainActivity extends Activity {
         dRow.setOrientation(LinearLayout.HORIZONTAL);
         dRow.setGravity(Gravity.CENTER_VERTICAL);
         destInput = UiKit.input(this, "目的地名称，如：广州塔", "");
-        dRow.addView(destInput, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        destInput.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(android.text.Editable s) {
+                String cur = s != null ? s.toString().trim() : "";
+                if (selectedPoi != null && !cur.equals(selectedPoi.name)) selectedPoi = null;
+            }
+        });
+        dRow.addView(destInput, new LinearLayout.LayoutParams(0, dp(44), 1));
         Button bSearch = mkBtn("搜索地点", UiKit.ACCENT, 14);
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44));
         slp.leftMargin = dp(8);
         bSearch.setLayoutParams(slp);
         dRow.addView(bSearch);
-        c3.addView(dRow);
+        c3.addView(dRow, rowLp());
         bSearch.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { searchPoiAsync(); }
         });
 
         Button bShare = mkBtn("粘贴高德路线分享 → 映射到副屏", UiKit.ACCENT, 14);
-        bShare.setLayoutParams(fullLp());
+        bShare.setLayoutParams(btnLp());
         c3.addView(bShare);
         bShare.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { promptAmapShare(); }
@@ -518,11 +526,11 @@ public class MainActivity extends Activity {
         poisBox.setOrientation(LinearLayout.VERTICAL);
         c3.addView(poisBox);
 
-        Button bAmapApp = mkBtn("一键用高德 App 导航（拉起高德并同步副屏）", Color.rgb(22, 132, 232), 15);
-        bAmapApp.setLayoutParams(fullLp());
+        Button bAmapApp = mkBtn("一键用高德 App 导航", Color.rgb(22, 132, 232), 14);
+        bAmapApp.setLayoutParams(btnLp());
         c3.addView(bAmapApp);
-        Button bAmapPlan = mkBtn("高德路线预览（带起终点/模式反推到高德选路）", Color.rgb(34, 156, 128), 14);
-        bAmapPlan.setLayoutParams(fullLp());
+        Button bAmapPlan = mkBtn("高德路线预览（反推到高德选路）", Color.rgb(34, 156, 128), 14);
+        bAmapPlan.setLayoutParams(btnLp());
         c3.addView(bAmapPlan);
         bAmapPlan.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { launchAmapInternal(true); }
@@ -531,15 +539,15 @@ public class MainActivity extends Activity {
             @Override public void onClick(View v) { launchAmapAppDirect(); }
         });
 
-        Button bStart = mkBtn("开始导航（彩色地图 + 转向 + 温度海拔）", Color.rgb(26, 127, 75), 16);
-        bStart.setLayoutParams(fullLp());
+        Button bStart = mkBtn("开始导航（地图+转向推副屏）", Color.rgb(26, 127, 75), 14);
+        bStart.setLayoutParams(btnLp());
         c3.addView(bStart);
         bStart.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { startNavAsync(); }
         });
 
         Button bStop = mkBtn("结束导航（副屏回横屏桌面）", Color.rgb(176, 48, 44), 14);
-        bStop.setLayoutParams(fullLp());
+        bStop.setLayoutParams(btnLp());
         c3.addView(bStop);
         bStop.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
@@ -573,7 +581,7 @@ public class MainActivity extends Activity {
         root = root2;
         LinearLayout cMap = UiKit.card(this, root, "地图画布增强 · 彩色多边形与比例尺", 4);
         btnAutoMpp = mkBtn("", UiKit.ACCENT, 14);
-        btnAutoMpp.setLayoutParams(fullLp());
+        btnAutoMpp.setLayoutParams(btnLp());
         cMap.addView(btnAutoMpp);
         refreshAutoMppBtn();
         btnAutoMpp.setOnClickListener(new View.OnClickListener() {
@@ -614,7 +622,7 @@ public class MainActivity extends Activity {
 
         LinearLayout wSaveRow = new LinearLayout(this);
         Button bSaveQw = mkBtn("保存和风配置", UiKit.GLASS, 14);
-        Button bRefreshW = mkBtn("立即拉取天气并推副屏", UiKit.GREEN, 14);
+        Button bRefreshW = mkBtn("立即拉取天气", UiKit.GREEN, 14);
         wSaveRow.addView(bSaveQw, weightLp());
         wSaveRow.addView(bRefreshW, weightLp());
         cW.addView(wSaveRow);
@@ -653,14 +661,14 @@ public class MainActivity extends Activity {
         buildBoardConfigCard();
         LinearLayout cMu = UiKit.card(this, root, "音乐遥控 · 副屏只显示与遥控，喇叭不放歌", 6);
         Button bMusicPerm = mkBtn("开启音乐读取权限（通知使用权，听歌名封面必开）", UiKit.ACCENT, 14);
-        bMusicPerm.setLayoutParams(fullLp());
+        bMusicPerm.setLayoutParams(btnLp());
         cMu.addView(bMusicPerm);
         bMusicPerm.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { openNotifAccessSettings(); }
         });
 
         Button bMusicTest = mkBtn("立即读取手机当前歌曲（自测歌名封面歌词）", UiKit.GREEN, 14);
-        bMusicTest.setLayoutParams(fullLp());
+        bMusicTest.setLayoutParams(btnLp());
         cMu.addView(bMusicTest);
         bMusicTest.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
@@ -675,7 +683,7 @@ public class MainActivity extends Activity {
         });
 
         Button bMusicPushWake = mkBtn("推送当前歌曲到副屏并强制唤醒音乐页", Color.rgb(22,132,232), 14);
-        bMusicPushWake.setLayoutParams(fullLp());
+        bMusicPushWake.setLayoutParams(btnLp());
         cMu.addView(bMusicPushWake);
         bMusicPushWake.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
@@ -703,7 +711,7 @@ public class MainActivity extends Activity {
         bNext.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { testMusicCmd(MediaBridge.CMD_NEXT); } });
 
         Button bOpenPlayer = mkBtn("拉起手机当前音乐 App（副屏点封面也可触发）", UiKit.GLASS, 13);
-        bOpenPlayer.setLayoutParams(fullLp());
+        bOpenPlayer.setLayoutParams(btnLp());
         cMu.addView(bOpenPlayer);
         bOpenPlayer.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { testMusicCmd(MediaBridge.CMD_OPEN_APP); }
@@ -713,7 +721,7 @@ public class MainActivity extends Activity {
         Button bVolUp = mkBtn("音量 +（调手机）", UiKit.GLASS, 13);
         volRow.addView(bVolDown, weightLp());
         volRow.addView(bVolUp, weightLp());
-        cMu.addView(volRow);
+        cMu.addView(volRow, rowLp());
         bVolDown.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { testMusicCmd(MediaBridge.CMD_VOL_DOWN); } });
         bVolUp.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { testMusicCmd(MediaBridge.CMD_VOL_UP); } });
         cMu.addView(UiKit.hint(this, "音乐只从手机或车载蓝牙发声，副屏喇叭不外放歌曲（避免小喇叭音质差）。副屏只同步显示封面/歌名/歌手/歌词/进度并遥控：三个圆钮上一首/播放暂停/下一首，左右滑封面切歌，点封面播放暂停，点歌名/歌手反向拉起手机播放器；音量 +/- 与底部音量条直接调「手机媒体音量」，副屏弹出中央毛玻璃音量表盘。歌词来自媒体会话或通知栏歌词行（QQ音乐/网易云可在设置里开启「通知栏歌词」）。"));
@@ -732,7 +740,29 @@ public class MainActivity extends Activity {
         Button bAiNotifSet = mkBtn("通知权限设置", UiKit.GLASS, 14);
         aiDiagRow.addView(bAiTestNotif, weightLp());
         aiDiagRow.addView(bAiNotifSet, weightLp());
-        cAiMon.addView(aiDiagRow);
+        cAiMon.addView(aiDiagRow, rowLp());
+        LinearLayout aiPushRow = new LinearLayout(this);
+        btnAiPushWorking = mkBtn("开工推送：开", UiKit.GREEN, 13.5f);
+        btnAiPushIdle = mkBtn("无任务推送：开", UiKit.GREEN, 13.5f);
+        aiPushRow.addView(btnAiPushWorking, weightLp());
+        aiPushRow.addView(btnAiPushIdle, weightLp());
+        cAiMon.addView(aiPushRow, rowLp());
+        cAiMon.addView(UiKit.hint(this, "待确认与完成始终高优先弹通知；上方两开关分别控制「AI 开始干活时推一次到手机」和「AI 结束进入空闲/无任务时提醒一次」（均去重防刷屏）。若连续约 40 秒拉不到副屏 AI 状态，也会自动发一条失联提醒。"));
+        refreshAiPushBtns();
+        btnAiPushWorking.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                boolean on = !sp.getBoolean("ai_push_working", true);
+                sp.edit().putBoolean("ai_push_working", on).apply();
+                refreshAiPushBtns();
+            }
+        });
+        btnAiPushIdle.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                boolean on = !sp.getBoolean("ai_push_idle", true);
+                sp.edit().putBoolean("ai_push_idle", on).apply();
+                refreshAiPushBtns();
+            }
+        });
         bAiTestNotif.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 String res = BridgeService.testAiNotificationNow(MainActivity.this);
@@ -771,13 +801,13 @@ public class MainActivity extends Activity {
         cDev = UiKit.card(this, root, "开发者选项 · 诊断与调试", 9);
         cDev.addView(UiKit.hint(this, "此卡默认隐藏：在 2 秒内连续点击页面副标题 5 次即可切换显示/隐藏。"));
         Button bDiagBle = mkBtn("测试板端 /status（HTTP 直连）", UiKit.GLASS, 13);
-        bDiagBle.setLayoutParams(fullLp());
+        bDiagBle.setLayoutParams(btnLp());
         cDev.addView(bDiagBle);
         bDiagBle.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { pingBoardStatus(); }
         });
         Button bCopyDiag = mkBtn("复制完整诊断信息到剪贴板", UiKit.ACCENT, 13);
-        bCopyDiag.setLayoutParams(fullLp());
+        bCopyDiag.setLayoutParams(btnLp());
         cDev.addView(bCopyDiag);
         bCopyDiag.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
@@ -799,21 +829,14 @@ public class MainActivity extends Activity {
         requestPermissionsIfNeeded();
         setTransport(sp.getString("transport", "ble"));
         sendServiceAction(BridgeService.ACTION_REFRESH_WEATHER, null, true);
-        Intent in = getIntent();
-        if (in != null && Intent.ACTION_SEND.equals(in.getAction())) {
-            String shared = in.getStringExtra(Intent.EXTRA_TEXT);
-            if (shared != null && shared.length() > 0) { selectTab(0); applyShare(shared); }
-        }
+        handleIncomingShare(getIntent());
     }
 
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        if (intent != null && Intent.ACTION_SEND.equals(intent.getAction())) {
-            String shared = intent.getStringExtra(Intent.EXTRA_TEXT);
-            if (shared != null && shared.length() > 0) { selectTab(0); applyShare(shared); }
-        }
+        handleIncomingShare(intent);
         if (intent != null && intent.getBooleanExtra("open_plan", false)) {
             selectTab(0);
             if (sv0 != null) sv0.post(new Runnable() {
@@ -829,9 +852,11 @@ public class MainActivity extends Activity {
     }
 
     private LinearLayout.LayoutParams weightLp() {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(44), 1);
         lp.leftMargin = dp(3);
         lp.rightMargin = dp(3);
+        lp.topMargin = 0;
+        lp.bottomMargin = 0;
         return lp;
     }
 
@@ -851,11 +876,26 @@ public class MainActivity extends Activity {
         return lp;
     }
 
+    private LinearLayout.LayoutParams btnLp() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
+        lp.topMargin = dp(8);
+        lp.rightMargin = 0;
+        lp.leftMargin = 0;
+        return lp;
+    }
+
     private void refreshAutoMppBtn() {
         if (btnAutoMpp == null) return;
         boolean on = sp.getBoolean("auto_mpp", true);
-        recolorButton(btnAutoMpp, on ? "随车速自动缩放比例尺：开（车速越快视野越广）" : "随车速自动缩放比例尺：关（固定 2.2 m/px）",
+        recolorButton(btnAutoMpp, on ? "随车速缩放比例尺：开" : "随车速缩放比例尺：关",
                 on ? UiKit.ACCENT : UiKit.GLASS);
+    }
+
+    private void refreshAiPushBtns() {
+        boolean pw = sp.getBoolean("ai_push_working", true);
+        boolean pi = sp.getBoolean("ai_push_idle", true);
+        if (btnAiPushWorking != null) recolorButton(btnAiPushWorking, "开工推送：" + (pw ? "开" : "关"), pw ? UiKit.GREEN : UiKit.GLASS);
+        if (btnAiPushIdle != null) recolorButton(btnAiPushIdle, "无任务推送：" + (pi ? "开" : "关"), pi ? UiKit.GREEN : UiKit.GLASS);
     }
 
     private void testMusicCmd(int cmd) {
@@ -865,7 +905,7 @@ public class MainActivity extends Activity {
     }
 
     private Button mkBtn(String text, int color, int textSize) {
-        return UiKit.button(this, text, UiKit.toneOf(color), textSize);
+        return UiKit.button(this, text, UiKit.toneOf(color), 13.5f);
     }
 
     private void recolorButton(Button b, String text, int color) {
@@ -886,37 +926,98 @@ public class MainActivity extends Activity {
         launchAmapInternal(false);
     }
 
-    private void launchAmapInternal(boolean routePreview) {
+    /** 一键高德导航：绝不把旧 candDest 坐标配新输入框名字；优先精确选中 POI -> 分享终点 -> 同名候选终点 -> 经纬度 -> 后台精确搜索 */
+    private void launchAmapInternal(final boolean routePreview) {
         try {
-            double lat = NavStore.candDestLatGcj, lon = NavStore.candDestLonGcj;
-            boolean isGcj = true;
-            String name = destInput != null ? destInput.getText().toString().trim() : "";
-            if (name.length() == 0 && selectedPoiText != null) name = selectedPoiText.getText().toString().trim();
-            if (lat == 0 || lon == 0) {
-                java.util.List<AmapNav.RoutePlan> cs = NavStore.candidates;
-                int idx = NavStore.selectedCandIdx;
-                if (cs != null && !cs.isEmpty()) {
-                    if (idx < 0 || idx >= cs.size()) idx = 0;
-                    AmapNav.RoutePlan rp = cs.get(idx);
-                    if (rp != null && rp.lats != null && rp.lons != null
-                            && rp.lats.length > 0 && rp.lons.length > 0
-                            && rp.lats.length == rp.lons.length) {
-                        // 候选路线折线内部统一为 WGS-84（见 AmapSdkEngine），先转 GCJ 再传 dev=0
-                        lat = rp.lats[rp.lats.length - 1];
-                        lon = rp.lons[rp.lons.length - 1];
-                        isGcj = false;
-                        if ((name.length() == 0) && rp.name != null) name = rp.name;
-                    }
+            String inputName = destInput != null ? destInput.getText().toString().trim() : "";
+            double lat = 0, lon = 0;
+            String name = inputName;
+            boolean hasCoord = false;
+
+            if (selectedPoi != null && selectedPoi.lonGcj != 0 && selectedPoi.latGcj != 0
+                    && (inputName.length() == 0 || inputName.equals(selectedPoi.name))) {
+                lat = selectedPoi.latGcj; lon = selectedPoi.lonGcj; name = selectedPoi.name; hasCoord = true;
+            } else if (shareRoute != null && shareRoute.toLat != 0 && shareRoute.toLon != 0
+                    && (inputName.length() == 0 || inputName.equals(shareRoute.toName)
+                        || inputName.equals(String.format(java.util.Locale.US, "%.6f,%.6f", shareRoute.toLon, shareRoute.toLat)))) {
+                lat = shareRoute.toLat; lon = shareRoute.toLon;
+                name = shareRoute.toName.length() > 0 ? shareRoute.toName : inputName;
+                hasCoord = true;
+            } else if (NavStore.candDestLatGcj != 0 && NavStore.candDestLonGcj != 0
+                    && NavStore.candDestName.length() > 0
+                    && (inputName.equals(NavStore.candDestName) || inputName.length() == 0)) {
+                lat = NavStore.candDestLatGcj; lon = NavStore.candDestLonGcj; name = NavStore.candDestName; hasCoord = true;
+            } else if (inputName.length() > 0) {
+                double[] manual = parseLonLat(inputName);
+                if (manual != null) {
+                    lon = manual[0]; lat = manual[1]; name = "目的地"; hasCoord = true;
                 }
             }
-            if (!isGcj) {
-                double[] g = ChinaCoord.wgsToGcj(lon, lat);
-                lon = g[0]; lat = g[1];
+
+            if (hasCoord) {
+                launchAmapWithTarget(routePreview, lat, lon, name);
+                return;
             }
-            String encName = java.net.URLEncoder.encode(name.length() > 0 ? name : "目的地", "UTF-8");
+            if (name.length() == 0 && selectedPoiText != null) {
+                String st = selectedPoiText.getText().toString().trim();
+                if (st.startsWith("已选目的地：")) {
+                    String tail = st.substring("已选目的地：".length());
+                    int bar = tail.indexOf("（");
+                    name = bar > 0 ? tail.substring(0, bar) : tail;
+                }
+            }
+            if (name.length() == 0) {
+                toast("请先输入或搜索选择目的地，再点一键高德导航");
+                if (destInput != null) destInput.requestFocus();
+                return;
+            }
+            final String targetName = name;
+            String key = keyInput != null ? keyInput.getText().toString().trim() : "";
+            if (key.length() == 0) key = sp.getString("amap_key", "");
+            final String fKey = key;
+            if (fKey.length() == 0) {
+                // 没有 Web Key 时绝不用旧坐标，直接把终点名称交给高德按地名搜索
+                launchAmapWithTarget(routePreview, 0, 0, targetName);
+                toast("已按名称「" + targetName + "」拉起高德（未用旧坐标）");
+                return;
+            }
+            if (amapResolving) { toast("正在解析终点坐标，请稍候…"); return; }
+            amapResolving = true;
+            toast("正在解析「" + targetName + "」精确坐标…");
+            final String queryName = name;
+            new Thread(new Runnable() {
+                @Override public void run() {
+                    AmapNav.Poi best = null;
+                    try {
+                        List<AmapNav.Poi> found = AmapNav.searchPoi(fKey, queryName);
+                        if (found != null && !found.isEmpty()) best = found.get(0);
+                    } catch (Throwable ignored) {}
+                    final AmapNav.Poi pick = best;
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() {
+                            amapResolving = false;
+                            if (pick != null && pick.latGcj != 0 && pick.lonGcj != 0) {
+                                selectedPoi = pick;
+                                if (selectedPoiText != null) selectedPoiText.setText("已定位终点：" + pick.name + "（" + pick.addr + "）");
+                                launchAmapWithTarget(routePreview, pick.latGcj, pick.lonGcj, pick.name);
+                            } else {
+                                launchAmapWithTarget(routePreview, 0, 0, queryName);
+                            }
+                        }
+                    });
+                }
+            }, "amap-exact-resolve").start();
+        } catch (Throwable e) {
+            toast("拉起高德失败：" + e.getMessage());
+        }
+    }
+
+    private void launchAmapWithTarget(boolean routePreview, double lat, double lon, String name) {
+        try {
+            String nm = (name != null && name.length() > 0) ? name : "目的地";
+            String encName = java.net.URLEncoder.encode(nm, "UTF-8");
             String uri = null;
             if (routePreview) {
-                // amapuri://route/plan：在高德内展示起终点候选路线（用户可在高德大屏里再切换方案后一键开始）
                 StringBuilder sb = new StringBuilder("amapuri://route/plan/?sourceApplication=com.mirazy.navbridge&dev=0");
                 int t = "walk".equals(mode) ? 2 : ("bike".equals(mode) ? 3 : 0);
                 sb.append("&t=").append(t);
@@ -926,24 +1027,17 @@ public class MainActivity extends Activity {
                 }
                 if (lat != 0 && lon != 0) {
                     sb.append("&dlat=").append(lat).append("&dlon=").append(lon).append("&dname=").append(encName);
-                } else if (name.length() > 0) {
-                    sb.append("&dname=").append(encName);
                 } else {
-                    toast("请先选择目的地"); return;
+                    sb.append("&dname=").append(encName);
                 }
                 uri = sb.toString();
             } else {
-                // androidamap://navi 直接开导航；坐标统一为 GCJ-02 并传 dev=0（不再重复偏移导致偏几百米）
                 if (lat != 0 && lon != 0) {
                     uri = "androidamap://navi?sourceApplication=com.mirazy.navbridge&poiname="
                             + encName + "&lat=" + lat + "&lon=" + lon + "&dev=0&style=2";
-                } else if (name.length() > 0) {
-                    uri = "androidamap://navi?sourceApplication=com.mirazy.navbridge&keyword="
-                            + encName + "&dev=0&style=2";
                 } else {
-                    toast("请先输入或搜索选择目的地，再点一键高德导航");
-                    if (destInput != null) destInput.requestFocus();
-                    return;
+                    uri = "androidamap://navi?sourceApplication=com.mirazy.navbridge&keyword="
+                            + encName + "&style=2";
                 }
             }
             try {
@@ -953,17 +1047,16 @@ public class MainActivity extends Activity {
                 it.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
                 startActivity(it);
             } catch (android.content.ActivityNotFoundException nf) {
-                // 部分高德版本不响应 navi 时自动降级路线规划页
                 String fb = (lat != 0 && lon != 0)
                         ? "amapuri://route/plan/?sourceApplication=com.mirazy.navbridge&dev=0&dlat=" + lat + "&dlon=" + lon + "&dname=" + encName + "&t=0"
-                        : uri;
+                        : "amapuri://route/plan/?sourceApplication=com.mirazy.navbridge&dev=0&dname=" + encName + "&t=0";
                 android.content.Intent it2 = new android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(fb));
                 it2.setPackage("com.autonavi.minimap");
                 it2.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
                 startActivity(it2);
             }
             if (!NavStore.mirrorAmapEnabled) setMirrorAmap(true);
-            toast(routePreview ? "已在高德打开路线预览，选好路线开始后会自动同步副屏" : "已拉起高德导航并开启副屏镜像同步");
+            toast((routePreview ? "已在高德预览路线到「" : "已拉起高德导航到「") + nm + "」并开启副屏同步");
         } catch (Throwable e) {
             toast("拉起高德失败：请确认手机已安装高德地图（" + e.getClass().getSimpleName() + "）");
         }
@@ -1277,13 +1370,15 @@ public class MainActivity extends Activity {
                                 final AmapNav.Poi p = list.get(i);
                                 Button b = mkBtn(p.name + "（" + shortAddr(p.addr) + "）", UiKit.GLASS, 13);
                                 b.setTextColor(UiKit.TEXT_HI);
-                                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                                lp.topMargin = dp(6);
-                                b.setLayoutParams(lp);
+                                b.setLayoutParams(btnLp());
                                 b.setOnClickListener(new View.OnClickListener() {
                                     @Override public void onClick(View v) {
                                         selectedPoi = p;
+                                        destInput.setText(p.name);
                                         selectedPoiText.setText("已选目的地：" + p.name + "（" + p.addr + "）");
+                                        NavStore.candDestName = p.name;
+                                        NavStore.candDestLonGcj = p.lonGcj;
+                                        NavStore.candDestLatGcj = p.latGcj;
                                         poisBox.removeAllViews();
                                     }
                                 });
@@ -1315,31 +1410,34 @@ public class MainActivity extends Activity {
                 on ? Color.rgb(26, 127, 75) : Color.rgb(90, 100, 115));
     }
 
+    private void openNotifAccessDetailSettings() {
+        android.content.ComponentName cn = new android.content.ComponentName(this, NavNotificationListener.class);
+        try {
+            Intent detail = new Intent("android.settings.NOTIFICATION_LISTENER_DETAIL_SETTINGS");
+            detail.putExtra("android.provider.extra.NOTIFICATION_LISTENER_COMPONENT_NAME", cn);
+            startActivity(detail);
+            return;
+        } catch (Throwable ignored) {}
+        try {
+            startActivity(new Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
+            return;
+        } catch (Throwable ignored) {}
+        try {
+            startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    android.net.Uri.parse("package:" + getPackageName())));
+        } catch (Throwable ignored) {}
+    }
+
     private void openNotifAccessSettings() {
         String flat = android.provider.Settings.Secure.getString(getContentResolver(), "enabled_notification_listeners");
         boolean has = flat != null && flat.contains(getPackageName());
         if (has) {
-            // 即使系统记录里已有权限，监听服务也可能掉绑；主动重绑并始终打开设置页供用户“关开一次”强制恢复
             NavNotificationListener.rebindAndScan(this);
-            toast("通知使用权已勾选，正在重绑监听；若仍读不到歌，请在列表中把「探路先锋」关一次再打开");
-            try {
-                startActivity(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"));
-                return;
-            } catch (Throwable ignored) {}
+            toast("权限已勾选；若监听仍未绑定，请在打开的页面把「探路先锋导航与高德同步」关掉再打开一次");
+        } else {
+            toast("请在列表中找到「探路先锋导航与高德同步」并打开开关");
         }
-        try {
-            startActivity(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"));
-            toast("请在列表中找到「探路先锋」并打开开关（如弹确认框请点允许）");
-        } catch (Throwable t) {
-            try {
-                Intent it = new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                        android.net.Uri.parse("package:" + getPackageName()));
-                startActivity(it);
-                toast("请在应用详情里找到「通知使用权/特殊权限」并开启");
-            } catch (Throwable t2) {
-                toast("请手动到 系统设置→应用→特殊应用权限→通知使用权 中勾选「探路先锋」");
-            }
-        }
+        openNotifAccessDetailSettings();
     }
 
     private void setMirrorAmap(boolean on) {
@@ -1353,19 +1451,17 @@ public class MainActivity extends Activity {
         }
         requestPermissionsIfNeeded();
         String flat = android.provider.Settings.Secure.getString(getContentResolver(), "enabled_notification_listeners");
-        boolean hasNotif = flat != null && flat.contains(getPackageName());
+        boolean hasPerm = flat != null && flat.contains(getPackageName());
+        boolean bound = hasPerm && NavNotificationListener.isServiceConnected();
         if ("ble".equals(NavStore.transport)) ensureBluetoothOn();
         sendServiceAction(BridgeService.ACTION_BEGIN_SESSION, NavStore.transport, true);
-        if (hasNotif) NavNotificationListener.rebindAndScan(this);
-        if (!hasNotif) {
-            toast("请勾选「探路先锋」的通知使用权（高德通知同步和音乐封面/切歌都需要）");
-            try {
-                startActivity(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"));
-            } catch (Throwable t) {
-                toast("未找到通知使用权设置页，请在系统设置→应用→特殊权限里手动开启");
-            }
+        if (hasPerm) NavNotificationListener.rebindAndScan(this);
+        if (!bound) {
+            // 以前只看系统字符串导致「显示已勾选但服务没绑定」仍误报成功，这是开启高德同步却推不动的根因
+            toast("通知监听尚未连接：请在打开页面把「探路先锋导航与高德同步」关掉再打开一次");
+            openNotifAccessSettings();
         } else {
-            toast("已开启高德App同步：现在直接在高德地图里开始导航即可");
+            toast("已开启高德App同步（监听已连接）：直接在高德地图里开始导航即可");
         }
     }
 
@@ -1693,29 +1789,53 @@ public class MainActivity extends Activity {
     }
 
     /** 一键修复高德 App 同步：权限检查 → requestRebind + 活跃通知回扫 → 开启镜像会话 → 推送3D地图 */
+    /** 一键修复高德 App 同步：未授权跳真设置页；已授权但掉绑则重绑并延时核验，失败明确引导关开开关（绝不谎报已修复） */
     private void repairMirrorSync() {
         String flat = android.provider.Settings.Secure.getString(getContentResolver(), "enabled_notification_listeners");
         boolean permOk = flat != null && flat.contains(getPackageName());
         if (!permOk) {
-            toast("第一步：请在列表里勾选「探路先锋导航与高德同步」的通知使用权");
-            openNotifAccessSettings();
+            NavStore.mirrorDiag = "通知使用权未开启：请在系统页面勾选「探路先锋导航与高德同步」";
+            refreshStatus();
+            toast("第一步：请勾选「探路先锋导航与高德同步」的通知使用权");
+            openNotifAccessDetailSettings();
             return;
         }
         NavNotificationListener.rebindAndScan(this);
-        NavStore.amapNotifPresent = NavNotificationListener.pollAmapNotifPresent();
+        BridgeService.ensureServiceAwake(this);
         if (!NavStore.mirrorAmapEnabled) {
             setMirrorAmap(true);
         } else {
             sendServiceAction(BridgeService.ACTION_BEGIN_SESSION, NavStore.transport, true);
         }
-        sendServiceAction(BridgeService.ACTION_PUSH_MAP_NOW, null, true);
-        if ("ble".equals(NavStore.transport) && !NavStore.bleConnected) {
-            toast("已修复高德监听；副屏蓝牙尚未连接，正在尝试扫描 Nav35B…");
-            startBleFlow();
-        } else {
-            toast("高德同步已开启！最近状态：" + NavStore.mirrorDiag);
-        }
-        refreshStatus();
+        toast("已获通知使用权，正在重绑监听服务并核验…");
+        uiHandler.postDelayed(new Runnable() {
+            @Override public void run() {
+                boolean conn = NavNotificationListener.rebindAndScan(MainActivity.this);
+                if (conn || NavStore.listenerConnected) {
+                    NavStore.amapNotifPresent = NavNotificationListener.pollAmapNotifPresent();
+                    sendServiceAction(BridgeService.ACTION_PUSH_MAP_NOW, null, true);
+                    refreshStatus();
+                    toast("监听服务已绑定！现在在高德里开始导航即可同步副屏");
+                    return;
+                }
+                NavStore.mirrorDiag = "已授权但监听服务未绑定：需在开关页把本应用关掉再打开一次";
+                refreshStatus();
+                new AlertDialog.Builder(MainActivity.this)
+                        .setTitle("监听服务掉绑：请关开一次开关")
+                        .setMessage("系统里「通知使用权」已经是勾选状态，但国产系统挂起了监听服务，requestRebind 无法强制拉起。\n\n"
+                                + "请在打开的页面找到「探路先锋导航与高德同步」：\n"
+                                + "① 把开关关掉（弹确认框点允许/确定）\n"
+                                + "② 再重新打开一次\n"
+                                + "完成后回来点「读取当前高德通知」即可。")
+                        .setPositiveButton("去开关页关开", new android.content.DialogInterface.OnClickListener() {
+                            @Override public void onClick(android.content.DialogInterface d, int which) {
+                                openNotifAccessDetailSettings();
+                            }
+                        })
+                        .setNegativeButton("知道了", null)
+                        .show();
+            }
+        }, 1400L);
     }
 
     private void openBoardHttp(final String path, final String okMsg) {
@@ -2152,7 +2272,7 @@ public class MainActivity extends Activity {
         }
 
         Button bSyncCfg = mkBtn("把当前 APP 全部设置同步到副屏（板端重启后点这里恢复）", UiKit.ACCENT, 13);
-        bSyncCfg.setLayoutParams(fullLp());
+        bSyncCfg.setLayoutParams(btnLp());
         cCfg.addView(bSyncCfg);
         bSyncCfg.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
@@ -2167,7 +2287,7 @@ public class MainActivity extends Activity {
 
     private LinearLayout.LayoutParams rowLp() {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(6);
+        lp.topMargin = dp(8);
         return lp;
     }
 
@@ -2185,11 +2305,10 @@ public class MainActivity extends Activity {
 
     private Button swBtn(LinearLayout parent, String txt, int color, float weight) {
         Button b = mkBtn(txt, color, 12);
-        if (weight > 0) parent.addView(b, weightLp());
-        else {
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.leftMargin = dp(3); lp.rightMargin = dp(3);
-            parent.addView(b, lp);
+        if (weight > 0) {
+            parent.addView(b, weightLp());
+        } else {
+            parent.addView(b, btnLp());
         }
         return b;
     }
@@ -2218,8 +2337,8 @@ public class MainActivity extends Activity {
 
     private void buildStopWatchExtras() {
         // ---------- 1. 多候选路线与选路线（Tab0 闯关导航，插到页首） ----------
-        LinearLayout cCand = UiKit.card(this, root0, "多候选路线与选路线（可推到副屏选路线页）", 1);
-        cCand.addView(UiKit.hint(this, "默认驾车算路，绝不降级摩托；可显式切骑行或步行。算好后可推送到副屏「选路线」面板挑选，也可直接导航或内嵌 SDK 导航/模拟/巡航。"));
+        LinearLayout cCand = UiKit.card(this, root0, "手机选路全览 · 选好直接推副屏", 1);
+        cCand.addView(UiKit.hint(this, "在手机上输目的地或点下方地图选点，地图全览最多 3 条路线，点路线卡选定。副屏只显示结果、绝不做选路操作。默认驾车不降级摩托。"));
         LinearLayout modeRow = new LinearLayout(this);
         btnCandModeCar = swBtn(modeRow, "驾车（默认）", UiKit.ACCENT, 1);
         btnCandModeBike = swBtn(modeRow, "骑行", UiKit.GLASS, 1);
@@ -2239,11 +2358,34 @@ public class MainActivity extends Activity {
         btnCandModeWalk.setOnClickListener(modeClick);
         refreshCandModeBtns();
 
-        extraDestInput = UiKit.input(this, "目的地名称，如：广州塔（也可直接在「高德与地图」内嵌地图上点终点）", "");
+        extraDestInput = UiKit.input(this, "输入目的地（如：成都天府广场），或点下方地图任意位置选终点", "");
         cCand.addView(extraDestInput);
+        // 两个目的地输入框双向同步（不同才 setText，自动收敛无死循环），手动改字即失效旧坐标
+        extraDestInput.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(android.text.Editable s) {
+                String cur = s != null ? s.toString() : "";
+                if (destInput != null && destInput.getText() != null && !cur.contentEquals(destInput.getText())) {
+                    destInput.setText(cur);
+                }
+                if (!cur.trim().equals(selDestName)) hasSelDest = false;
+            }
+        });
+        if (destInput != null) destInput.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(android.text.Editable s) {
+                String cur = s != null ? s.toString() : "";
+                if (extraDestInput != null && extraDestInput.getText() != null && !cur.contentEquals(extraDestInput.getText())) {
+                    extraDestInput.setText(cur);
+                }
+                if (!cur.trim().equals(selDestName)) hasSelDest = false;
+            }
+        });
         LinearLayout poBtnRow = new LinearLayout(this);
-        Button bFindPoi = swBtn(poBtnRow, "搜地点选终点", UiKit.GLASS, 1);
-        Button bCalcCand = swBtn(poBtnRow, "算 3 条候选路线", UiKit.ACCENT, 1);
+        Button bFindPoi = swBtn(poBtnRow, "选地点列表", UiKit.GLASS, 1);
+        Button bCalcCand = swBtn(poBtnRow, "算路线看全览", UiKit.ACCENT, 1);
         cCand.addView(poBtnRow, rowLp());
         bFindPoi.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { searchDestForCandidates(); }
@@ -2254,20 +2396,23 @@ public class MainActivity extends Activity {
         extraPoiBox = new LinearLayout(this);
         extraPoiBox.setOrientation(LinearLayout.VERTICAL);
         cCand.addView(extraPoiBox);
+        mapOverviewBox = new LinearLayout(this);
+        mapOverviewBox.setOrientation(LinearLayout.VERTICAL);
+        cCand.addView(mapOverviewBox);
         candListBox = new LinearLayout(this);
         candListBox.setOrientation(LinearLayout.VERTICAL);
         cCand.addView(candListBox);
         candSummaryText = swInfo(cCand, RouteCandidates.lastComputeMsg, UiKit.TEXT_MID);
 
         LinearLayout pushRow = new LinearLayout(this);
-        Button bPushBoard = swBtn(pushRow, "推候选到副屏选路线页", UiKit.GREEN, 1);
-        Button bStartTracker = swBtn(pushRow, "开始导航（选中路线）", UiKit.ACCENT, 1);
+        Button bPushBoard = swBtn(pushRow, "推送选中路线到副屏", UiKit.GREEN, 1);
+        Button bStartTracker = swBtn(pushRow, "反推到高德导航", UiKit.ACCENT, 1);
         cCand.addView(pushRow, rowLp());
         bPushBoard.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { pushCandidatesNow(true); }
+            @Override public void onClick(View v) { pushCandidatesNow(false); startTrackerCandidateNav(); }
         });
         bStartTracker.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { startTrackerCandidateNav(); }
+            @Override public void onClick(View v) { launchAmapInternal(false); }
         });
 
         LinearLayout sdkNavRow = new LinearLayout(this);
@@ -2291,18 +2436,13 @@ public class MainActivity extends Activity {
 
         LinearLayout cruiseRow = new LinearLayout(this);
         btnCruiseToggle = swBtn(cruiseRow, "开启智能巡航", UiKit.GLASS, 1);
-        Button bOpenRouteBoard = swBtn(cruiseRow, "打开副屏选路线页", UiKit.GLASS, 1);
+        Button bOpenRouteBoard = swBtn(cruiseRow, "高德路线预览", UiKit.GLASS, 1);
         cCand.addView(cruiseRow, rowLp());
         btnCruiseToggle.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { toggleSdkCruise(); }
         });
         bOpenRouteBoard.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                BridgeService.ensureServiceAwake(MainActivity.this);
-                BridgeService bs = BridgeService.activeInstance;
-                if (bs != null) bs.openRoutePickerOnBoard(); else openBoardHttp("/routeopts?open=1", "已请求副屏打开选路线页");
-                toast("已请求副屏打开「选路线」面板（未算路时可用周边快捷钮）");
-            }
+            @Override public void onClick(View v) { launchAmapInternal(true); }
         });
         sdkEngineText = swInfo(cCand, "", UiKit.TEXT_HI);
         repositionCard(cCand, root0, 1);
@@ -2311,7 +2451,7 @@ public class MainActivity extends Activity {
         LinearLayout cRad = UiKit.card(this, root1, "收音机与 MP3 播客（副屏本机拉流外放）", 2);
         cRad.addView(UiKit.hint(this, "音频由副屏本机 Wi-Fi 直连拉流并经 ES8311 喇叭外放，不走手机蓝牙转发。仅播放时外放，退出收音机页、暂停或语音唤醒立即停流让出音频通道。控制与推 RSS 需手机与副屏在同一 Wi-Fi。"));
         LinearLayout rRow1 = new LinearLayout(this);
-        addRadioBtn(rRow1, "打开收音机页", "/radio?cmd=open", "副屏已打开收音机页");
+        addRadioBtn(rRow1, "收音机页", "/radio?cmd=open", "副屏已打开收音机页");
         addRadioBtn(rRow1, "播放", "/radio?cmd=play", "已发送播放");
         addRadioBtn(rRow1, "暂停", "/radio?cmd=pause", "已暂停收音机");
         addRadioBtn(rRow1, "退出停音", "/radio?cmd=close", "已退出收音机并停音");
@@ -2319,12 +2459,12 @@ public class MainActivity extends Activity {
         LinearLayout rRow2 = new LinearLayout(this);
         addRadioBtn(rRow2, "上一台", "/radio?cmd=prev", "已切上一台");
         addRadioBtn(rRow2, "下一台", "/radio?cmd=next", "已切下一台");
-        addRadioBtn(rRow2, "Menu 选台", "/radio?cmd=menu&cat=0", "副屏已打开选台菜单");
-        addRadioBtn(rRow2, "播客列表页", "/radio?cmd=menu&cat=4", "副屏已切到播客列表");
+        addRadioBtn(rRow2, "选台菜单", "/radio?cmd=menu&cat=0", "副屏已打开选台菜单");
+        addRadioBtn(rRow2, "播客列表", "/radio?cmd=menu&cat=4", "副屏已切到播客列表");
         cRad.addView(rRow2, rowLp());
 
         SettingWidgets.subhead(cRad, "内置台快速试听（亦可直接在副屏点台卡）");
-        String[] stNames = {"中文即时新闻", "宝岛联播网", "城市广播网", "NPR 英语新闻", "亚洲热歌台", "华语流行台"};
+        String[] stNames = {"中文新闻", "宝岛联播", "城市广播", "NPR英语", "亚洲热歌", "华语流行"};
         int[] stIdx = {1, 2, 3, 16, 19, 20};
         LinearLayout stRow1 = new LinearLayout(this);
         LinearLayout stRow2 = new LinearLayout(this);
@@ -2347,7 +2487,7 @@ public class MainActivity extends Activity {
         rssInput = UiKit.input(this, "RSS 地址（解析 MP3 单集，不支持 m3u8 / m4a）", sp.getString("pod_rss", "https://feeds.npr.org/510289/podcast.xml"));
         cRad.addView(rssInput);
         Button bRss = mkBtn("拉取 RSS 并推到副屏播客列表", UiKit.ACCENT, 13);
-        bRss.setLayoutParams(fullLp());
+        bRss.setLayoutParams(btnLp());
         cRad.addView(bRss);
         bRss.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
@@ -2380,7 +2520,7 @@ public class MainActivity extends Activity {
         mp3UrlInput = UiKit.input(this, "单集 MP3 直链 URL（http/https 开头，.mp3 或音频流）", "");
         cRad.addView(mp3UrlInput);
         Button bMp3 = mkBtn("直接播放这个 MP3 链接（断点续播）", UiKit.GREEN, 13);
-        bMp3.setLayoutParams(fullLp());
+        bMp3.setLayoutParams(btnLp());
         cRad.addView(bMp3);
         bMp3.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
@@ -2557,9 +2697,10 @@ public class MainActivity extends Activity {
                 Keys.apply(this);
                 sdkMapView = new com.amap.api.maps.MapView(this);
                 sdkMapView.onCreate(new Bundle());
-                LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(260));
-                mlp.topMargin = dp(10);
-                cMap.addView(sdkMapView, mlp);
+                LinearLayout mapHost = (mapOverviewBox != null) ? mapOverviewBox : cMap;
+                LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(300));
+                mlp.topMargin = dp(8);
+                mapHost.addView(sdkMapView, mlp);
                 sdkAMap = sdkMapView.getMap();
                 if (sdkAMap != null) {
                     sdkAMap.setTrafficEnabled(true);
@@ -2573,15 +2714,20 @@ public class MainActivity extends Activity {
                     sdkAMap.moveCamera(com.amap.api.maps.CameraUpdateFactory.newLatLngZoom(
                             new com.amap.api.maps.model.LatLng(gcj[1], gcj[0]), 12.0f));
                 }
-                cMap.addView(UiKit.hint(this, "点地图任意位置即可作为终点立即计算最多 3 条候选路线并画线（红线为选中路线，灰线为备选），选好可切回「闯关导航」页发起导航。"));
+                mapHost.addView(UiKit.hint(this, "点地图任意位置即选为终点并自动算 3 条路线（红线=当前选中，灰线=备选），镜头自动缩放至全览。点路线卡切换选中项。"));
             } catch (Throwable t) {
                 sdkAMap = null;
                 cMap.addView(UiKit.hint(this, "内嵌地图初始化异常：" + t.getClass().getSimpleName() + " " + t.getMessage() + "（请核对 Android Key 包名与 SHA1 绑定）"));
             }
         } else {
-            cMap.addView(UiKit.hint(this, "尚未填写 Android Key，地图未加载。填入 Android Key 并点「保存并重启 APP」后，这里会出现可交互的高德地图。上方「Web 服务 Key」算路功能不受影响。"));
+            if (mapOverviewBox != null) {
+                mapOverviewBox.addView(UiKit.hint(this, "内嵌高德地图需先在「高德与地图」页填 Android Key 并保存重启（未填也能用上方 Web Key 搜地名算路，算好后路线照样可推副屏/反推高德）。"));
+            }
+            cMap.addView(UiKit.hint(this, "填入 Android Key 并保存重启后，可交互地图会显示在「闯关导航」首页的选路全览卡中。"));
         }
+        cMap.addView(UiKit.hint(this, "提示：内嵌地图已移至「闯关导航」首页的「手机选路全览」卡内，选终点、看路线、选线、推送副屏无需再切页。"));
         repositionCard(cMap, root2, 2);
+        if (destCard != null) repositionCard(destCard, root0, 2);
     }
 
     private void addRadioBtn(LinearLayout row, String text, final String path, final String okMsg) {
@@ -2599,10 +2745,14 @@ public class MainActivity extends Activity {
         recolorButton(btnCandModeWalk, "步行", "walk".equals(extraCandMode) ? UiKit.ACCENT : UiKit.GLASS);
     }
 
-    private void searchDestForCandidates() {
+    private void searchDestForCandidates() { searchDestForCandidates(false); }
+
+    private void searchDestForCandidates(final boolean autoCompute) {
         final String key = keyInput.getText().toString().trim();
-        final String kw = extraDestInput.getText().toString().trim();
-        if (key.length() == 0) { toast("按地名搜索终点需上方 Web 服务 Key；也可以直接在下方内嵌地图点选终点（需 Android Key）"); return; }
+        String kwTmp = extraDestInput.getText().toString().trim();
+        if (kwTmp.length() == 0 && destInput != null) kwTmp = destInput.getText().toString().trim();
+        final String kw = kwTmp;
+        if (key.length() == 0) { toast("按地名搜索需有效 Web 服务 Key；也可直接点下方地图选终点（需 Android Key）"); return; }
         if (kw.length() == 0) { toast("请输入目的地名称"); return; }
         sp.edit().putString("amap_key", key).apply();
         setTextIfDiff(candSummaryText, "正在搜索「" + kw + "」…");
@@ -2614,25 +2764,38 @@ public class MainActivity extends Activity {
                         @Override public void run() {
                             extraPoiBox.removeAllViews();
                             if (list == null || list.isEmpty()) {
-                                setTextIfDiff(candSummaryText, "未搜到「" + kw + "」，请换个关键词");
+                                setTextIfDiff(candSummaryText, "未搜到「" + kw + "」，请换个更精确的关键词或点地图选点");
+                                return;
+                            }
+                            if (autoCompute) {
+                                AmapNav.Poi p0 = list.get(0);
+                                selectedPoi = p0;
+                                if (selectedPoiText != null) selectedPoiText.setText("已选目的地：" + p0.name);
+                                hasSelDest = true;
+                                selDestLonGcj = p0.lonGcj; selDestLatGcj = p0.latGcj; selDestName = p0.name;
+                                syncDestInputs(p0.name);
+                                computeCandidatesForGcj(p0.lonGcj, p0.latGcj, p0.name);
                                 return;
                             }
                             for (int i = 0; i < list.size() && i < 6; i++) {
                                 final AmapNav.Poi p = list.get(i);
                                 Button b = mkBtn(p.name + "（" + shortAddr(p.addr) + "）", UiKit.GLASS, 12);
                                 b.setTextColor(UiKit.TEXT_HI);
-                                b.setLayoutParams(fullLp());
+                                b.setLayoutParams(btnLp());
                                 extraPoiBox.addView(b);
                                 b.setOnClickListener(new View.OnClickListener() {
                                     @Override public void onClick(View v) {
+                                        selectedPoi = p;
+                                        if (selectedPoiText != null) selectedPoiText.setText("已选目的地：" + p.name);
                                         hasSelDest = true;
                                         selDestLonGcj = p.lonGcj; selDestLatGcj = p.latGcj; selDestName = p.name;
+                                        syncDestInputs(p.name);
                                         extraPoiBox.removeAllViews();
                                         computeCandidatesForGcj(p.lonGcj, p.latGcj, p.name);
                                     }
                                 });
                             }
-                            setTextIfDiff(candSummaryText, "搜到 " + list.size() + " 个候选地点，点上方一个立即算 3 条候选路线");
+                            setTextIfDiff(candSummaryText, "搜到 " + list.size() + " 个地点，点上方一个立即算路线并全览");
                         }
                     });
                 } catch (final Exception e) {
@@ -2648,19 +2811,41 @@ public class MainActivity extends Activity {
         }, "cand-poi-search").start();
     }
 
-    private void computeCandidatesForCurrentTarget() {
-        if (hasSelDest) {
-            computeCandidatesForGcj(selDestLonGcj, selDestLatGcj, selDestName);
-        } else if (selectedPoi != null) {
-            computeCandidatesForGcj(selectedPoi.lonGcj, selectedPoi.latGcj, selectedPoi.name);
-        } else {
-            double[] xy = parseLonLat(extraDestInput.getText().toString().trim());
-            if (xy != null) computeCandidatesForGcj(xy[0], xy[1], "坐标终点");
-            else toast("请先点「搜地点选终点」选一个地点，或在「高德与地图」内嵌地图上点选终点");
+    private void syncDestInputs(String txt) {
+        if (txt == null) return;
+        if (extraDestInput != null && (extraDestInput.getText() == null || !txt.contentEquals(extraDestInput.getText()))) {
+            extraDestInput.setText(txt);
+        }
+        if (destInput != null && (destInput.getText() == null || !txt.contentEquals(destInput.getText()))) {
+            destInput.setText(txt);
         }
     }
 
+    private void computeCandidatesForCurrentTarget() {
+        if (hasSelDest && selDestLonGcj != 0 && selDestLatGcj != 0) {
+            computeCandidatesForGcj(selDestLonGcj, selDestLatGcj, selDestName);
+            return;
+        }
+        String kw = extraDestInput != null ? extraDestInput.getText().toString().trim() : "";
+        if (kw.length() == 0 && destInput != null) kw = destInput.getText().toString().trim();
+        double[] xy = parseLonLat(kw);
+        if (xy != null) { computeCandidatesForGcj(xy[0], xy[1], "坐标终点"); return; }
+        if (selectedPoi != null && selectedPoi.name != null && selectedPoi.name.equals(kw) && selectedPoi.lonGcj != 0) {
+            computeCandidatesForGcj(selectedPoi.lonGcj, selectedPoi.latGcj, selectedPoi.name);
+            return;
+        }
+        if (kw.length() == 0) { toast("请先输入目的地名称，或直接点下方地图选终点"); return; }
+        searchDestForCandidates(true);
+    }
+
     private void computeCandidatesForGcj(final double dLonGcj, final double dLatGcj, final String dName) {
+        hasSelDest = true;
+        selDestLonGcj = dLonGcj; selDestLatGcj = dLatGcj;
+        selDestName = (dName != null && dName.length() > 0) ? dName : "地图选点";
+        shareRoute = null;
+        NavStore.candDestLonGcj = dLonGcj; NavStore.candDestLatGcj = dLatGcj;
+        NavStore.candDestName = selDestName;
+        syncDestInputs(selDestName);
         final String webKey = keyInput.getText().toString().trim();
         if (webKey.length() > 0) sp.edit().putString("amap_key", webKey).apply();
         final String mMode = extraCandMode;
@@ -2711,7 +2896,7 @@ public class MainActivity extends Activity {
                         + (i == sel ? "  [当前选中]" : "");
                 Button b = mkBtn(label, i == sel ? UiKit.ACCENT : UiKit.GLASS, 12);
                 b.setTextColor(i == sel ? Color.WHITE : UiKit.TEXT_HI);
-                b.setLayoutParams(fullLp());
+                b.setLayoutParams(btnLp());
                 candListBox.addView(b);
                 b.setOnClickListener(new View.OnClickListener() {
                     @Override public void onClick(View v) { selectCandidate(idx); }
@@ -2764,7 +2949,26 @@ public class MainActivity extends Activity {
                 }
                 com.amap.api.maps.model.LatLng endLL = new com.amap.api.maps.model.LatLng(NavStore.candDestLatGcj, NavStore.candDestLonGcj);
                 sdkAMap.addMarker(new com.amap.api.maps.model.MarkerOptions().position(endLL).title(NavStore.candDestName));
-                sdkAMap.moveCamera(com.amap.api.maps.CameraUpdateFactory.newLatLngZoom(endLL, 12.5f));
+                try {
+                    com.amap.api.maps.model.LatLngBounds.Builder bb = new com.amap.api.maps.model.LatLngBounds.Builder();
+                    int bc = 0;
+                    for (AmapNav.RoutePlan r : list) {
+                        if (r == null || r.lats == null) continue;
+                        int n = r.lats.length;
+                        int st = Math.max(1, n / 120);
+                        for (int j = 0; j < n; j += st) {
+                            double[] g = ChinaCoord.wgsToGcj(r.lons[j], r.lats[j]);
+                            bb.include(new com.amap.api.maps.model.LatLng(g[1], g[0]));
+                            bc++;
+                        }
+                    }
+                    bb.include(endLL);
+                    bc++;
+                    if (bc > 1) sdkAMap.animateCamera(com.amap.api.maps.CameraUpdateFactory.newLatLngBounds(bb.build(), 70));
+                    else sdkAMap.moveCamera(com.amap.api.maps.CameraUpdateFactory.newLatLngZoom(endLL, 12.5f));
+                } catch (Throwable berr) {
+                    sdkAMap.moveCamera(com.amap.api.maps.CameraUpdateFactory.newLatLngZoom(endLL, 12.5f));
+                }
             }
         } catch (Throwable t) {
             toast("地图画线异常：" + t.getMessage());
@@ -2781,11 +2985,9 @@ public class MainActivity extends Activity {
                 RouteCandidates.modeCode(extraCandMode));
         BridgeService bs = BridgeService.activeInstance;
         if (bs != null) {
-            bs.pushRouteOptionsBinary(pkt, openPage);
-            toast("已通过 BLE + WiFi 下发候选到副屏" + (openPage ? "并打开选路线页" : "（选中项已同步）"));
+            bs.pushRouteOptionsBinary(pkt, false);
         } else {
-            postBytesToBoard(openPage ? "/routeopts?open=1" : "/routeopts", pkt);
-            toast("已通过 WiFi 下发候选到副屏");
+            postBytesToBoard("/routeopts", pkt);
         }
     }
 
@@ -2873,7 +3075,7 @@ public class MainActivity extends Activity {
 
     private void buildBadgeCard() {
         LinearLayout cBadge = UiKit.card(this, root1, "电子徽章（手机选图上传到副屏 6 槽位）", 1);
-        cBadge.addView(UiKit.hint(this, "流程：选槽位 1~6 → 从相册选图 → 调缩放或直接拖动图片调位置、选背景色 → 点「上传」。APP 会把当前预览按 480×480 高清 JPEG 发给副屏，所见即所得。插 TF 卡自动存卡断电不丢；未插 TF 卡仅存在内存里、断电清空。上传/控制需手机与副屏连同一 Wi-Fi。"));
+        cBadge.addView(UiKit.hint(this, "流程：选槽位 1~6 → 点「从相册选图」（或在手机相册/文件管理里直接「分享 → 探路先锋」）→ 调缩放、拖动位置、选背景色 → 点绿色「上传到副屏」。图片按副屏原生 320×320 JPEG 直传，解码成功率最高。插 TF 卡自动存卡断电不丢；未插 TF 卡仅存内存、断电清空。需手机与副屏同一 Wi-Fi。"));
 
         // StopWatch 电子徽章风格：圆形大预览居顶，所见即所得
         LinearLayout ivWrap = new LinearLayout(this);
@@ -2888,9 +3090,9 @@ public class MainActivity extends Activity {
         badgePreviewIv.setScaleType(ImageView.ScaleType.FIT_XY);
         ivWrap.addView(badgePreviewIv);
         cBadge.addView(ivWrap, fullLp());
-        cBadge.addView(UiKit.hint(this, "在圆形预览图上按住拖动即可微调人物/主体位置；Zoom 与背景色实时烘进 480×480 高清图，副屏 320×320 全屏 1:1 显示。"));
+        cBadge.addView(UiKit.hint(this, "在圆形预览图上按住拖动即可微调主体位置；缩放、位置与背景色会烘进 320×320 图，与副屏 320×320 槽位 1:1 对应。"));
 
-        SettingWidgets.subhead(cBadge, "Upload To Selected Slot · 目标槽位（* 表示副屏该槽已有图）");
+        SettingWidgets.subhead(cBadge, "上传到指定槽位（* 表示副屏该槽已有图）");
         LinearLayout slotRow = new LinearLayout(this);
         for (int i = 0; i < 6; i++) {
             final int sIdx = i + 1;
@@ -2910,11 +3112,13 @@ public class MainActivity extends Activity {
         SeekBar zSeek = new SeekBar(this);
         zSeek.setMax(170); // 50..220
         zSeek.setProgress(badgeZoomPct - 50);
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, dp(44), 1);
         slp.leftMargin = dp(6); slp.rightMargin = dp(6);
-        zRow.addView(bZOut, weightLp());
+        LinearLayout.LayoutParams zlp = new LinearLayout.LayoutParams(dp(56), dp(44));
+        zRow.addView(bZOut, zlp);
         zRow.addView(zSeek, slp);
-        zRow.addView(bZIn, weightLp());
+        LinearLayout.LayoutParams zlp2 = new LinearLayout.LayoutParams(dp(56), dp(44));
+        zRow.addView(bZIn, zlp2);
         cBadge.addView(zRow, rowLp());
         badgeZoomLbl = swInfo(cBadge, "缩放 100%（背景色会填充留白）", UiKit.TEXT_HI);
 
@@ -2958,10 +3162,11 @@ public class MainActivity extends Activity {
                 final int col = BADGE_BG_COLORS[idx];
                 Button b = new Button(this);
                 b.setText(BADGE_BG_NAMES[idx]);
-                b.setTextSize(12);
+                b.setTextSize(12.5f);
+                b.setSingleLine(true);
                 b.setTypeface(UiKit.font(true));
                 b.setTextColor(idx == 1 || idx == 2 || idx == 4 || idx == 5 ? Color.rgb(40, 30, 20) : Color.WHITE);
-                b.setMinHeight(dp(38));
+                b.setGravity(Gravity.CENTER);
                 b.setPadding(0, 0, 0, 0);
                 badgeBgBtns[idx] = b;
                 bgRow.addView(b, weightLp());
@@ -2973,7 +3178,7 @@ public class MainActivity extends Activity {
         }
 
         LinearLayout pickRow = new LinearLayout(this);
-        Button bPick = mkBtn("选择文件", UiKit.ACCENT, 14);
+        Button bPick = mkBtn("从相册选图", UiKit.ACCENT, 14);
         Button bReset = mkBtn("复位", UiKit.GLASS, 13);
         pickRow.addView(bPick, weightLp());
         pickRow.addView(bReset, weightLp());
@@ -2999,18 +3204,18 @@ public class MainActivity extends Activity {
             }
         });
 
-        badgeUploadBtn = mkBtn("Upload To Selected Slot · 槽位 1", UiKit.GREEN, 14);
-        badgeUploadBtn.setLayoutParams(fullLp());
+        badgeUploadBtn = mkBtn("上传到副屏 · 槽位 1", UiKit.GREEN, 14);
+        badgeUploadBtn.setLayoutParams(btnLp());
         cBadge.addView(badgeUploadBtn);
         badgeUploadBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { uploadBadgeToBoard(); }
         });
 
         LinearLayout opRow1 = new LinearLayout(this);
-        Button bShowSlot = mkBtn("切到本槽", UiKit.GLASS, 11);
-        Button bOpenBadge = mkBtn("打开徽章页", UiKit.GLASS, 11);
-        Button bSlide = mkBtn("轮播开/关", UiKit.GLASS, 11);
-        Button bDone = mkBtn("Done", UiKit.ACCENT, 12);
+        Button bShowSlot = mkBtn("切到本槽", UiKit.GLASS, 13);
+        Button bOpenBadge = mkBtn("打开徽章", UiKit.GLASS, 13);
+        Button bSlide = mkBtn("轮播开关", UiKit.GLASS, 13);
+        Button bDone = mkBtn("上屏显示", UiKit.ACCENT, 13);
         opRow1.addView(bShowSlot, weightLp());
         opRow1.addView(bOpenBadge, weightLp());
         opRow1.addView(bSlide, weightLp());
@@ -3030,8 +3235,8 @@ public class MainActivity extends Activity {
         });
 
         LinearLayout opRow2 = new LinearLayout(this);
-        Button bRefr = mkBtn("刷新槽位占用状态", UiKit.GLASS, 12);
-        Button bDel = mkBtn("删除副屏本槽图片", UiKit.COIN_GOLD, 12);
+        Button bRefr = mkBtn("刷新占用状态", UiKit.GLASS, 13);
+        Button bDel = mkBtn("删除本槽图片", UiKit.COIN_GOLD, 13);
         opRow2.addView(bRefr, weightLp());
         opRow2.addView(bDel, weightLp());
         cBadge.addView(opRow2, rowLp());
@@ -3053,7 +3258,7 @@ public class MainActivity extends Activity {
             }
         });
 
-        badgeInfo = swInfo(cBadge, "尚未查询槽位状态（点「刷新槽位占用状态」或上传后自动刷新）", UiKit.TEXT_MID);
+        badgeInfo = swInfo(cBadge, "尚未查询槽位状态（点「刷新占用状态」或上传后自动刷新）", UiKit.TEXT_MID);
         refreshBadgeBgBtns();
         refreshBadgeSlotBtns();
         renderBadgePreview();
@@ -3086,31 +3291,31 @@ public class MainActivity extends Activity {
             boolean has = (badgeMask & (1 << i)) != 0;
             recolorButton(b, (i + 1) + (has ? "*" : ""), sel ? UiKit.ACCENT : (has ? UiKit.GREEN : UiKit.GLASS));
         }
-        if (badgeUploadBtn != null) badgeUploadBtn.setText("Upload To Selected Slot · 槽位 " + badgeSlot);
+        if (badgeUploadBtn != null) badgeUploadBtn.setText("上传到副屏 · 槽位 " + badgeSlot);
     }
 
     private Bitmap drawBadgeToBitmap() {
-        // 480x480 高清烘图：副屏 320x320 全屏 1:1 清晰显示，拖动/缩放仍沿用 240 逻辑坐标（乘 2 映射）
-        if (badgeCanvasBmp == null || badgeCanvasBmp.getWidth() != 480) {
-            badgeCanvasBmp = Bitmap.createBitmap(480, 480, Bitmap.Config.ARGB_8888);
+        // 副屏槽位原生 BD_W/BD_H = 320x320，直接出 320 图免板端二次缩放并大幅降低解码失败率；pan 仍沿用 240 逻辑坐标（乘 4/3）
+        if (badgeCanvasBmp == null || badgeCanvasBmp.getWidth() != 320) {
+            badgeCanvasBmp = Bitmap.createBitmap(320, 320, Bitmap.Config.ARGB_8888);
             badgeCanvas = new Canvas(badgeCanvasBmp);
         }
         badgeCanvas.drawColor(badgeBgColor);
         if (badgeSrcBitmap != null) {
             int sw = badgeSrcBitmap.getWidth(), sh = badgeSrcBitmap.getHeight();
-            float base = Math.min(480f / sw, 480f / sh);
+            float base = Math.min(320f / sw, 320f / sh);
             float sc = base * (badgeZoomPct / 100f);
             float dw = sw * sc, dh = sh * sc;
-            float cx = 240f + badgePanX * 2f, cy = 240f + badgePanY * 2f;
+            float cx = 160f + badgePanX * (320f / 240f), cy = 160f + badgePanY * (320f / 240f);
             Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
             badgeCanvas.drawBitmap(badgeSrcBitmap, null, new RectF(cx - dw / 2f, cy - dh / 2f, cx + dw / 2f, cy + dh / 2f), p);
         } else {
             Paint tp = new Paint(Paint.ANTI_ALIAS_FLAG);
             tp.setColor(Color.rgb(150, 162, 180));
-            tp.setTextSize(30f);
+            tp.setTextSize(20f);
             tp.setTextAlign(Paint.Align.CENTER);
-            badgeCanvas.drawText("点下方「从相册选图」", 240f, 224f, tp);
-            badgeCanvas.drawText("高清 480x480 → 副屏 320x320", 240f, 268f, tp);
+            badgeCanvas.drawText("点下方「从相册选图」", 160f, 152f, tp);
+            badgeCanvas.drawText("320x320 原生尺寸直传副屏", 160f, 182f, tp);
         }
         return badgeCanvasBmp;
     }
@@ -3123,11 +3328,11 @@ public class MainActivity extends Activity {
         }
         Canvas rc = new Canvas(badgeRoundBmp);
         rc.drawColor(Color.TRANSPARENT, android.graphics.PorterDuff.Mode.CLEAR);
-        android.graphics.Paint mp = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        android.graphics.Paint mp = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG | android.graphics.Paint.FILTER_BITMAP_FLAG);
         mp.setColor(Color.WHITE);
         rc.drawCircle(240f, 240f, 238f, mp);
         mp.setXfermode(new android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.SRC_IN));
-        rc.drawBitmap(b, 0f, 0f, mp);
+        rc.drawBitmap(b, null, new android.graphics.Rect(0, 0, 480, 480), mp);
         mp.setXfermode(null);
         badgePreviewIv.setImageBitmap(badgeRoundBmp);
     }
@@ -3137,7 +3342,27 @@ public class MainActivity extends Activity {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode != REQ_BADGE_IMG) return;
         if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
-        final Uri uri = data.getData();
+        loadBadgeImageFromUri(data.getData());
+    }
+
+    @SuppressWarnings("deprecation")
+    private void handleIncomingShare(Intent in) {
+        if (in == null || !Intent.ACTION_SEND.equals(in.getAction())) return;
+        try {
+            Object extra = in.getParcelableExtra(Intent.EXTRA_STREAM);
+            if (extra instanceof android.net.Uri) {
+                android.net.Uri u = (android.net.Uri) extra;
+                selectTab(1);
+                loadBadgeImageFromUri(u);
+                return;
+            }
+        } catch (Throwable ignored) {}
+        String shared = in.getStringExtra(Intent.EXTRA_TEXT);
+        if (shared != null && shared.length() > 0) { selectTab(0); applyShare(shared); }
+    }
+
+    private void loadBadgeImageFromUri(final Uri uri) {
+        if (uri == null) return;
         toast("正在读取图片…");
         new Thread(new Runnable() {
             @Override public void run() {
@@ -3166,7 +3391,7 @@ public class MainActivity extends Activity {
                             if (badgeFileName != null) badgeFileName.setText("选择文件  " + nm + "  (" + bmp.getWidth() + "x" + bmp.getHeight() + ")");
                             if (badgeZoomLbl != null) badgeZoomLbl.setText("缩放 100%（背景色会填充留白）");
                             renderBadgePreview();
-                            toast("已载入图片（" + bmp.getWidth() + "x" + bmp.getHeight() + "），可拖动调位置后上传");
+                            toast("已载入图片，可拖动调位置后点「上传到副屏」");
                         }
                     });
                 } catch (final Throwable t) {
@@ -3178,84 +3403,171 @@ public class MainActivity extends Activity {
         }, "badge-load-img").start();
     }
 
-    private void uploadBadgeToBoard() {
-        if (badgeUploading) { toast("上一张图片还在上传中，请稍候"); return; }
-        if (badgeSrcBitmap == null) { toast("请先点「从相册选图」选择一张图片"); return; }
-        final int slot = badgeSlot;
-        Bitmap flat = drawBadgeToBitmap();
-        final byte[][] holder = new byte[1][];
-        int[] quals = {98, 92, 84, 74};
-        for (int q : quals) {
-            ByteArrayOutputStream bos = new ByteArrayOutputStream();
-            flat.compress(Bitmap.CompressFormat.JPEG, q, bos);
-            byte[] arr = bos.toByteArray();
-            holder[0] = arr;
-            if (arr.length <= 260000) break;
-        }
-        final byte[] jpg = holder[0];
-        badgeUploading = true;
-        badgeUploadBtn.setText("正在上传到槽位 " + slot + "（解码约需 1~3 秒）…");
-        setTextIfDiff(badgeInfo, "正在通过 Wi-Fi 发送 " + (jpg.length / 1024) + "KB JPEG 到副屏槽位 " + slot + " …");
-        new Thread(new Runnable() {
-            @Override public void run() {
-                HttpURLConnection c = null;
-                try {
-                    c = (HttpURLConnection) new URL("http://" + boardHost() + "/api/badge?slot=" + slot + "&open=1").openConnection(Proxy.NO_PROXY);
-                    c.setRequestMethod("POST");
-                    c.setConnectTimeout(6000);
-                    c.setReadTimeout(16000);
-                    c.setDoOutput(true);
-                    c.setFixedLengthStreamingMode(jpg.length);
-                    c.setRequestProperty("Content-Type", "image/jpeg");
-                    OutputStream os = c.getOutputStream();
-                    os.write(jpg);
-                    os.flush();
-                    os.close();
-                    int code = c.getResponseCode();
-                    InputStream in = code == 200 ? c.getInputStream() : c.getErrorStream();
-                    ByteArrayOutputStream bos = new ByteArrayOutputStream();
-                    if (in != null) {
-                        byte[] buf = new byte[1024]; int r;
-                        while ((r = in.read(buf)) > 0) bos.write(buf, 0, r);
+    private static class RawHttpResp {
+        int code = 0;
+        String body = "";
+        String transportErr = null;
+    }
+
+    /** 原生 Socket 手写 HTTP/1.1 POST（固定 Content-Length、无 Expect 头、Connection: close），规避 HttpURLConnection 100-continue 延迟 */
+    private RawHttpResp postJpegRawSocket(String hostPort, String pathQuery, byte[] jpg) {
+        RawHttpResp out = new RawHttpResp();
+        java.net.Socket sock = new java.net.Socket();
+        try {
+            String hp = hostPort.replace("http://", "").replace("https://", "");
+            String host = hp;
+            int port = 8080;
+            int colon = hp.lastIndexOf(':');
+            if (colon > 0 && colon < hp.length() - 1) {
+                try { port = Integer.parseInt(hp.substring(colon + 1).trim()); host = hp.substring(0, colon); } catch (Throwable ignored) {}
+            }
+            int slash = host.indexOf('/');
+            if (slash > 0) host = host.substring(0, slash);
+            sock.setTcpNoDelay(true);
+            sock.connect(new java.net.InetSocketAddress(host, port), 6000);
+            sock.setSoTimeout(20000);
+            OutputStream os = sock.getOutputStream();
+            String hdr = "POST " + pathQuery + " HTTP/1.1\r\n"
+                    + "Host: " + host + ":" + port + "\r\n"
+                    + "Content-Type: image/jpeg\r\n"
+                    + "Content-Length: " + jpg.length + "\r\n"
+                    + "Connection: close\r\n\r\n";
+            os.write(hdr.getBytes(StandardCharsets.ISO_8859_1));
+            os.write(jpg);
+            os.flush();
+
+            InputStream is = sock.getInputStream();
+            ByteArrayOutputStream all = new ByteArrayOutputStream();
+            byte[] buf = new byte[2048];
+            int headerEnd = -1;
+            int contentLen = -1;
+            long deadline = System.currentTimeMillis() + 20000L;
+            while (System.currentTimeMillis() < deadline) {
+                int r = is.read(buf);
+                if (r < 0) break;
+                all.write(buf, 0, r);
+                byte[] cur = all.toByteArray();
+                if (headerEnd < 0) {
+                    for (int i = 0; i + 3 < cur.length; i++) {
+                        if (cur[i] == '\r' && cur[i + 1] == '\n' && cur[i + 2] == '\r' && cur[i + 3] == '\n') { headerEnd = i + 4; break; }
                     }
-                    final String body = new String(bos.toByteArray(), StandardCharsets.UTF_8);
-                    runOnUiThread(new Runnable() {
-                        @Override public void run() {
-                            badgeUploading = false;
-                            refreshBadgeSlotBtns();
-                            try {
-                                JSONObject jo = new JSONObject(body);
-                                if (jo.optBoolean("ok", false)) {
-                                    badgeMask = jo.optInt("mask", badgeMask);
-                                    badgeSd = jo.optInt("sd", 0) == 1;
-                                    refreshBadgeSlotBtns();
-                                    String msg = "槽位 " + slot + " 上传成功！副屏已切到电子徽章页。" +
-                                            (badgeSd ? "已同步保存到 TF 卡（断电不丢）。" : "当前未插 TF 卡：图片仅在内存中，副屏断电/重启后会清空。");
-                                    setTextIfDiff(badgeInfo, msg + "\n已占用槽位掩码：" + occupiedText(badgeMask));
-                                    toast("徽章上传成功 → 槽位 " + slot);
-                                } else {
-                                    String err = jo.optString("err", "unknown");
-                                    setTextIfDiff(badgeInfo, "上传被副屏拒绝（HTTP " + code + "）：" + err);
-                                    toast("上传失败：" + err);
-                                }
-                            } catch (Exception e) {
-                                setTextIfDiff(badgeInfo, "上传响应异常（HTTP " + code + "）：" + body);
-                                toast("上传失败 HTTP " + code);
+                    if (headerEnd >= 0) {
+                        String hs = new String(cur, 0, headerEnd, StandardCharsets.ISO_8859_1);
+                        for (String ln : hs.split("\r\n")) {
+                            String low = ln.toLowerCase(java.util.Locale.US);
+                            if (low.startsWith("content-length:")) {
+                                try { contentLen = Integer.parseInt(ln.substring(15).trim()); } catch (Throwable ignored) {}
                             }
                         }
-                    });
-                } catch (final Exception e) {
+                    }
+                }
+                if (headerEnd >= 0 && contentLen >= 0 && cur.length - headerEnd >= contentLen) break;
+            }
+            byte[] respBytes = all.toByteArray();
+            String raw = new String(respBytes, StandardCharsets.ISO_8859_1);
+            int firstSp = raw.indexOf(' ');
+            if (firstSp > 0 && firstSp + 4 <= raw.length()) {
+                try { out.code = Integer.parseInt(raw.substring(firstSp + 1, firstSp + 4).trim()); } catch (Throwable ignored) {}
+            }
+            int hdrIdx = raw.indexOf("\r\n\r\n");
+            if (hdrIdx >= 0) out.body = new String(respBytes, hdrIdx + 4, respBytes.length - (hdrIdx + 4), StandardCharsets.UTF_8).trim();
+            if (out.code == 0 && out.body.length() == 0) out.transportErr = "empty_reply";
+        } catch (Exception e) {
+            out.transportErr = e.getClass().getSimpleName() + ": " + e.getMessage();
+        } finally {
+            try { sock.close(); } catch (Throwable ignored) {}
+        }
+        return out;
+    }
+
+    private void uploadBadgeToBoard() {
+        if (badgeUploading) { toast("上一张图片还在上传中，请稍候"); return; }
+        if (badgeSrcBitmap == null) { toast("请先点「从相册选图」选择一张图片（或在相册里直接分享图片到探路先锋）"); return; }
+        final int slot = badgeSlot;
+        badgeUploading = true;
+        badgeUploadBtn.setText("正在上传到槽位 " + slot + "…");
+        setTextIfDiff(badgeInfo, "正在准备 320x320 原生 JPEG 并通过 Wi-Fi 上传到槽位 " + slot + " …");
+        new Thread(new Runnable() {
+            @Override public void run() {
+                Bitmap flat = drawBadgeToBitmap();
+                java.util.List<byte[]> tiers = new java.util.ArrayList<byte[]>();
+                int[] quals = {90, 78, 66};
+                for (int q : quals) {
+                    ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                    flat.compress(Bitmap.CompressFormat.JPEG, q, bos);
+                    byte[] arr = bos.toByteArray();
+                    if (tiers.isEmpty() || arr.length < tiers.get(tiers.size() - 1).length - 512) tiers.add(arr);
+                }
+                int startIdx = tiers.size() - 1;
+                for (int i = 0; i < tiers.size(); i++) {
+                    if (tiers.get(i).length <= 100000) { startIdx = i; break; }
+                }
+                String lastErr = "unknown";
+                String lastDetail = "";
+                boolean okDone = false;
+                JSONObject lastJo = null;
+                int attemptUsed = 0;
+
+                for (int ti = startIdx; ti < tiers.size(); ti++) {
+                    final byte[] jpg = tiers.get(ti);
+                    attemptUsed++;
+                    final int attShow = attemptUsed;
+                    final int kb = jpg.length / 1024;
                     runOnUiThread(new Runnable() {
                         @Override public void run() {
-                            badgeUploading = false;
-                            refreshBadgeSlotBtns();
-                            setTextIfDiff(badgeInfo, "连不上副屏 Wi-Fi（请确认手机与副屏同一局域网，且 IP 框地址正确）：" + e.getMessage());
-                            toast("连不上副屏：" + e.getMessage());
+                            setTextIfDiff(badgeInfo, "第 " + attShow + " 次尝试上传（320x320，" + kb + "KB）到槽位 " + slot + " …");
                         }
                     });
-                } finally {
-                    if (c != null) c.disconnect();
+                    RawHttpResp rr = postJpegRawSocket(boardHost(), "/api/badge?slot=" + slot + "&open=1", jpg);
+                    if (rr.transportErr != null) {
+                        lastErr = "network"; lastDetail = rr.transportErr;
+                        break;
+                    }
+                    try {
+                        lastJo = new JSONObject(rr.body);
+                        if (lastJo.optBoolean("ok", false)) { okDone = true; break; }
+                        String err = lastJo.optString("err", "unknown");
+                        lastErr = err;
+                        // decode_failed / bad_jpeg 时自动换更低一档压缩重试；busy/no_mem 也换更小图重试一次
+                        if ("decode_failed".equals(err) || "bad_jpeg".equals(err) || "busy".equals(err) || "no_mem".equals(err)) continue;
+                        break;
+                    } catch (Exception pe) {
+                        lastErr = "bad_resp"; lastDetail = "HTTP " + rr.code + " " + rr.body;
+                        break;
+                    }
                 }
+
+                final boolean okFinal = okDone;
+                final JSONObject joFinal = lastJo;
+                final String errFinal = lastErr;
+                final String detFinal = lastDetail;
+                final int kbFinal = tiers.get(Math.min(tiers.size() - 1, startIdx + attemptUsed - 1)).length / 1024;
+                final int attFinal = attemptUsed;
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        badgeUploading = false;
+                        refreshBadgeSlotBtns();
+                        if (okFinal && joFinal != null) {
+                            badgeMask = joFinal.optInt("mask", badgeMask);
+                            badgeSd = joFinal.optInt("sd", 0) == 1;
+                            refreshBadgeSlotBtns();
+                            String msg = "槽位 " + slot + " 上传成功（320×320，" + kbFinal + "KB，尝试 " + attFinal + " 次）！副屏已切到电子徽章页。" +
+                                    (badgeSd ? "已同步保存到 TF 卡（断电不丢）。" : "当前未插 TF 卡：图片仅存在内存中，副屏断电/重启会清空；插 TF 卡可持久保存。");
+                            setTextIfDiff(badgeInfo, msg + "\n已占用槽位掩码：" + occupiedText(badgeMask));
+                            toast("徽章上传成功 → 槽位 " + slot);
+                        } else {
+                            String human;
+                            if ("decode_failed".equals(errFinal)) human = "副屏解码超时或内存不足（已自动降档重试仍失败）";
+                            else if ("busy".equals(errFinal)) human = "副屏图片任务正忙，请 3 秒后再点上传";
+                            else if ("no_mem".equals(errFinal)) human = "副屏可用内存不足，请重启副屏后重试";
+                            else if ("network".equals(errFinal)) human = "网络/超时异常（" + detFinal + "）：请确认手机与副屏同一 Wi-Fi 且 IP 框地址正确";
+                            else if ("bad_jpeg".equals(errFinal)) human = "副屏判定 JPEG 格式不符";
+                            else human = "上传被副屏拒绝：" + errFinal + (detFinal.length() > 0 ? "（" + detFinal + "）" : "");
+                            setTextIfDiff(badgeInfo, "上传失败：" + human + "\n排查：1) 手机与副屏同一 Wi-Fi；2) IP 框为副屏地址；3) 换槽位 1 试试。");
+                            toast("上传失败：" + human);
+                        }
+                    }
+                });
             }
         }, "badge-upload").start();
     }
