@@ -68,6 +68,7 @@ public class BridgeService extends Service {
     public static final String ACTION_PUSH_CFG = "com.mirazy.navbridge.PUSH_CFG";
     public static final String ACTION_WAKE_ONLY = "com.mirazy.navbridge.WAKE_ONLY";
     public static final String ACTION_AI_ALERT_DONE = "com.mirazy.navbridge.AI_ALERT_DONE";
+    public static final String ACTION_AI_PICK = "com.mirazy.navbridge.AI_PICK";
 
     private static final String CH_ID = "nav_bridge_ch";
     private static final int NOTIF_ID = 2002;
@@ -776,6 +777,10 @@ public class BridgeService extends Service {
                 markAiAlertHandledStatic(this);
                 return START_NOT_STICKY;
             }
+            if (ACTION_AI_PICK.equals(action)) {
+                sendAiPickStatic(this, intent.getIntExtra("idx", -1), intent.getStringExtra("optsig"), intent.getStringExtra("label"));
+                return START_NOT_STICKY;
+            }
             if (ACTION_SCAN_BT.equals(action)) {
                 kickBleScan();
                 return START_STICKY;
@@ -859,6 +864,10 @@ public class BridgeService extends Service {
     public static volatile String aiAlertModel = "";
     public static volatile long aiAlertCardSeq = 0L;
     public static volatile String aiAlertDetail = "";
+    public static volatile String aiAlertOpts = "";
+    public static volatile String aiAlertOptSig = "";
+    public static volatile String aiAlertPickPmsg = "";
+    public static volatile long aiAlertPickSeq = 0L;
     public static volatile long aiAlertSeq = 0L;
     private static ScheduledExecutorService sAiAlertExec = null;
     private static final Object sAiLock = new Object();
@@ -961,6 +970,11 @@ public class BridgeService extends Service {
             String dt = j.optString("detail", "");
             aiAlertState = st; aiAlertPct = pct; aiAlertName = nm; aiAlertModel = md;
             aiAlertDetail = (dt != null) ? dt : "";
+            aiAlertOpts = j.optString("opts", "");
+            aiAlertOptSig = j.optString("optsig", "");
+            String pm0 = j.optString("pmsg", "");
+            aiAlertPickPmsg = (pm0 != null) ? pm0 : "";
+            aiAlertPickSeq = j.optLong("pick_seq", 0L);
             aiAlertSeq = seq;
 
             int prevSt = aiAlertLastState;
@@ -1013,11 +1027,11 @@ public class BridgeService extends Service {
             }
             if (first || seqNew || stateJump) aiAlertCardSeq = System.currentTimeMillis();
 
-            String key = st + "|" + nm + "|" + md;
+            String key = st + "|" + nm + "|" + md + "|" + aiAlertOptSig;
             boolean want = false;
             if (first && st == 1) want = true;
             else if (stateJump) want = true;
-            else if (seqNew && !key.equals(aiAlertLastNotifKey)) want = true;
+            else if (!key.equals(aiAlertLastNotifKey)) want = true;
             // 待确认态持续未处理时每 20s 再提醒一次，避免系统折叠/静默导致漏掉
             else if (st == 1 && (nowMs - aiAlertLastNotifMs > 20000L)) want = true;
             if (want && (nowMs - aiAlertLastNotifMs > 3500L)) {
@@ -1041,6 +1055,46 @@ public class BridgeService extends Service {
             noteAiPollFailureStatic(app, "拉取失败:" + t.getMessage());
         } finally {
             if (c != null) c.disconnect();
+        }
+    }
+
+    public static void sendAiPickStatic(Context ctx, final int idx, final String sig, final String label) {
+        if (ctx == null || idx < 0) return;
+        final Context app = ctx.getApplicationContext();
+        final String sSig = (sig != null && sig.length() > 0) ? sig : aiAlertOptSig;
+        new Thread(new Runnable() {
+            @Override public void run() {
+                doSendAiPick(app, idx, sSig != null ? sSig : "", label);
+            }
+        }, "ai-opt-pick-send").start();
+    }
+
+    private static void doSendAiPick(Context app, int idx, String sig, String label) {
+        HttpURLConnection cc = null;
+        try {
+            String bip = "192.168.88.181";
+            if (app != null) {
+                String raw = app.getSharedPreferences("navbridge", Context.MODE_PRIVATE).getString("board_ip", bip);
+                if (raw != null && raw.trim().length() > 0) {
+                    bip = raw.replace("http://", "").replace("https://", "").trim();
+                    int sl = bip.indexOf('/');
+                    if (sl > 0) bip = bip.substring(0, sl);
+                    int col = bip.indexOf(':');
+                    if (col > 0) bip = bip.substring(0, col);
+                }
+            }
+            String q = "http://" + bip + ":8080/aitask?pick=" + idx
+                    + "&optsig=" + java.net.URLEncoder.encode(sig != null ? sig : "", "UTF-8");
+            cc = (HttpURLConnection) new URL(q).openConnection(Proxy.NO_PROXY);
+            cc.setConnectTimeout(2500);
+            cc.setReadTimeout(3000);
+            cc.setUseCaches(false);
+            cc.getResponseCode();
+            NavStore.aiAlertDiag = nowHms() + " 已提交AI选项#" + idx + (label != null && label.length() > 0 ? "(" + label + ")" : "");
+        } catch (Throwable t) {
+            NavStore.aiAlertDiag = nowHms() + " 选项回传失败:" + t.getMessage();
+        } finally {
+            if (cc != null) cc.disconnect();
         }
     }
 
@@ -1122,10 +1176,14 @@ public class BridgeService extends Service {
         String full = (aiAlertDetail != null && aiAlertDetail.length() > 0) ? aiAlertDetail : shortNm;
         String mds = (md != null && md.length() > 0) ? md : "WorkBuddy";
         int color = (st == 1) ? 0xFFFF8A00 : 0xFF22C55E;
-        String big = (st == 1 ? "确认/提问内容：\n" : "任务完成结论：\n") + full
-                + "\n\n模型：" + mds + (st == 1 ? "" : (" · 进度 " + pct + "%"))
-                + (st == 1 ? "\n· 点下方「标记已办」在手机完成提醒处理；电脑权限弹窗需在电脑前确认"
+        String optTail = (st == 1 && aiAlertOpts != null && aiAlertOpts.length() > 0)
+                ? "\n\n可选：" + aiAlertOpts.replace('|', ' ') + "\n· 点下方选项按钮直接替你点击电脑弹窗对应项"
+                + (aiAlertPickPmsg != null && aiAlertPickPmsg.length() > 0 ? "\n回执：" + aiAlertPickPmsg : "")
+                : (st == 1 ? "\n· 点下方「标记已办」在手机完成提醒处理；电脑权限弹窗需在电脑前确认"
                            : "\n· 可点「标记已办」或进 APP「复制内容」在手机完成处理");
+        String big = (st == 1 ? "确认/提问内容：\n" : "任务完成结论：\n") + full
+                + "\n\n模型：" + mds + (st == 1 ? "" : (" · 进度 " + pct + "%")) + optTail;
+
         return postAiCustomNotificationStatic(ctx, st == 1 ? 4101 : 4102, AI_ALERT_CH, "AI 任务确认与完成提醒", true,
                 title, shortNm, color, big);
     }
@@ -1182,17 +1240,36 @@ public class BridgeService extends Service {
                 nb.setCategory(Notification.CATEGORY_ALARM);
                 try { nb.setFullScreenIntent(pi, true); } catch (Throwable ignored) {}
                 if (notifId == 4101) nb.setOngoing(true);
-                Intent doneIt = new Intent(ctx, BridgeService.class);
-                doneIt.setAction(ACTION_AI_ALERT_DONE);
-                PendingIntent donePi = PendingIntent.getService(ctx, notifId + 1000, doneIt,
-                        PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0));
-                nb.addAction(0, "标记已办", donePi);
                 Intent openIt = new Intent(ctx, MainActivity.class);
                 openIt.putExtra("open_ai_alert", true);
                 openIt.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
                 PendingIntent openPi = PendingIntent.getActivity(ctx, notifId + 2000, openIt,
                         PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0));
-                nb.addAction(0, "在手机上处理", openPi);
+                if (notifId == 4101 && aiAlertOpts != null && aiAlertOpts.length() > 0) {
+                    String[] arr = aiAlertOpts.split("\\|");
+                    int nOpt = Math.min(arr.length, 2);
+                    for (int k = 0; k < nOpt; k++) {
+                        String lb = arr[k] != null ? arr[k].trim() : "";
+                        if (lb.length() == 0) continue;
+                        if (lb.length() > 10) lb = lb.substring(0, 10);
+                        Intent oi = new Intent(ctx, BridgeService.class);
+                        oi.setAction(ACTION_AI_PICK);
+                        oi.putExtra("idx", k);
+                        oi.putExtra("optsig", aiAlertOptSig != null ? aiAlertOptSig : "");
+                        PendingIntent opi = PendingIntent.getService(ctx, notifId + 3000 + k, oi,
+                                PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0));
+                        nb.addAction(0, lb, opi);
+                    }
+                    nb.addAction(0, arr.length > 2 ? "进APP选全部" : "在手机上处理", openPi);
+                } else {
+                    Intent doneIt = new Intent(ctx, BridgeService.class);
+                    doneIt.setAction(ACTION_AI_ALERT_DONE);
+                    PendingIntent donePi = PendingIntent.getService(ctx, notifId + 1000, doneIt,
+                            PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0));
+                    nb.addAction(0, "标记已办", donePi);
+                    nb.addAction(0, "在手机上处理", openPi);
+                }
+
             }
             nmgr.notify(notifId, nb.build());
             return "已发出";

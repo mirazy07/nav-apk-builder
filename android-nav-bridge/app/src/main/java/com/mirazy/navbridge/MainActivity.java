@@ -74,6 +74,8 @@ public class MainActivity extends Activity {
     private LinearLayout root0, root1, root2, cDev;
     private LinearLayout aiAlertCard, cAiMon;
     private TextView aiAlertTitle, aiAlertBody;
+    private LinearLayout aiOptRow;
+    private String aiOptBuiltKey = "";
     private TextView aiDiagTv;
     private long aiAlertDismissedSeq = 0L;
     private long aiAlertBuiltSeq = -1L;
@@ -173,7 +175,7 @@ public class MainActivity extends Activity {
         tabBar.setGravity(Gravity.CENTER_VERTICAL);
         tabBar.setBackgroundColor(0xFF2A1608);
         tabBar.setPadding(dp(10), dp(7), dp(10), dp(10));
-        String[] tabNames = {"闯关导航", "副屏道具", "高德与地图"};
+        String[] tabNames = {"闯关导航", "其他功能", "高德与地图"};
         for (int ti = 0; ti < 3; ti++) {
             final int idx = ti;
             LinearLayout pill = new LinearLayout(this);
@@ -245,6 +247,9 @@ public class MainActivity extends Activity {
         acRow.addView(bAiCopy, weightLp());
         acRow.addView(bAiDone, weightLp());
         aiAlertCard.addView(acRow, rowLp());
+        aiOptRow = new LinearLayout(this);
+        aiOptRow.setOrientation(LinearLayout.VERTICAL);
+        aiAlertCard.addView(aiOptRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         bAiCopy.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 String nm = (BridgeService.aiAlertDetail != null && BridgeService.aiAlertDetail.length() > 0)
@@ -258,6 +263,10 @@ public class MainActivity extends Activity {
         });
         bAiDone.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
+                if (BridgeService.aiAlertOpts != null && BridgeService.aiAlertOpts.length() > 0) {
+                    toast("请直接点击上方选项按钮完成确认");
+                    return;
+                }
                 aiAlertDismissedSeq = BridgeService.aiAlertCardSeq;
                 aiAlertCard.setVisibility(View.GONE);
                 BridgeService.markAiAlertHandledStatic(MainActivity.this);
@@ -884,6 +893,12 @@ public class MainActivity extends Activity {
         try {
             if (cAiMon != null) repositionCard(cAiMon, root1, 0);
             if (aiAlertCard != null && root1 != null) root1.addView(aiAlertCard, 0);
+            if (root1 != null) {
+                for (int i = 0; i < root1.getChildCount(); i++) {
+                    View ch = root1.getChildAt(i);
+                    if (ch != null) { ch.setAlpha(1f); ch.setTranslationY(0f); }
+                }
+            }
         } catch (Throwable ignored) {}
         selectTab(0);
         requestPermissionsIfNeeded();
@@ -2101,7 +2116,7 @@ public class MainActivity extends Activity {
                 && sp.getLong("ai_alert_dismiss_seq", -1L) == BridgeService.aiAlertSeq
                 && sp.getInt("ai_alert_dismiss_st", -1) == st);
         boolean show = (st == 1 || st == 3) && seq > 0L && seq != aiAlertDismissedSeq && !spDone;
-        if (!show) { aiAlertCard.setVisibility(View.GONE); return; }
+        if (!show) { aiAlertCard.setVisibility(View.GONE); aiOptBuiltKey = ""; return; }
         if (aiAlertBuiltSeq != seq) {
             aiAlertBuiltSeq = seq;
             if (st == 1) {
@@ -2118,11 +2133,51 @@ public class MainActivity extends Activity {
                 ? BridgeService.aiAlertDetail
                 : (BridgeService.aiAlertName.length() > 0 ? BridgeService.aiAlertName : "当前任务");
         String md = BridgeService.aiAlertModel.length() > 0 ? BridgeService.aiAlertModel : "WorkBuddy";
-        String txt = nm + "\n模型：" + md + "    进度：" + BridgeService.aiAlertPct + "%"
-                + (st == 1 ? "\n点「复制内容」复制全文，点「标记已办」在手机完成提醒处理（电脑权限弹窗需在电脑前确认）。"
-                           : "\n点「复制内容」复制结果，点「标记已办」在手机完成处理。");
+        String opts = BridgeService.aiAlertOpts != null ? BridgeService.aiAlertOpts : "";
+        String pmsg = BridgeService.aiAlertPickPmsg != null ? BridgeService.aiAlertPickPmsg : "";
+        String txt;
+        if (st == 1 && opts.length() > 0) {
+            txt = nm + "\n模型：" + md
+                    + "\n可选：" + opts.replace('|', ' ')
+                    + (pmsg.length() > 0 ? "\n回执：" + pmsg : "")
+                    + "\n点下方选项按钮将直接替你点击电脑弹窗对应项。";
+        } else {
+            txt = nm + "\n模型：" + md + "    进度：" + BridgeService.aiAlertPct + "%"
+                    + (st == 1 ? "\n点「复制内容」复制全文，点「标记已办」在手机完成提醒处理（电脑权限弹窗需在电脑前确认）。"
+                               : "\n点「复制内容」复制结果，点「标记已办」在手机完成处理。");
+        }
         if (!txt.contentEquals(aiAlertBody.getText())) aiAlertBody.setText(txt);
+        String okey = seq + "|" + st + "|" + opts;
+        if (!okey.equals(aiOptBuiltKey) && aiOptRow != null) {
+            aiOptBuiltKey = okey;
+            aiOptRow.removeAllViews();
+            if (st == 1 && opts.length() > 0) {
+                String[] arr = opts.split("\\|");
+                LinearLayout curRow = null;
+                for (int k = 0; k < arr.length && k < 6; k++) {
+                    final int pickIdx = k;
+                    final String lab = arr[k] != null ? arr[k].trim() : "";
+                    if (lab.length() == 0) continue;
+                    if (k % 2 == 0) {
+                        curRow = new LinearLayout(MainActivity.this);
+                        curRow.setOrientation(LinearLayout.HORIZONTAL);
+                        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                        rlp.topMargin = dp(5);
+                        aiOptRow.addView(curRow, rlp);
+                    }
+                    Button ob = mkBtn(lab.length() > 12 ? lab.substring(0, 12) : lab, UiKit.ACCENT, 13);
+                    ob.setOnClickListener(new View.OnClickListener() {
+                        @Override public void onClick(View v) {
+                            BridgeService.sendAiPickStatic(MainActivity.this, pickIdx, BridgeService.aiAlertOptSig, lab);
+                            toast("已提交选择：" + lab);
+                        }
+                    });
+                    if (curRow != null) curRow.addView(ob, weightLp());
+                }
+            }
+        }
         aiAlertCard.setVisibility(View.VISIBLE);
+
     }
 
     private static String fmtDur(long ms) {
@@ -2455,6 +2510,8 @@ public class MainActivity extends Activity {
             if (outer != null && outer.getParent() != null) {
                 ((ViewGroup) outer.getParent()).removeView(outer);
                 root.addView(outer, Math.min(idx, root.getChildCount()));
+                outer.setAlpha(1f);
+                outer.setTranslationY(0f);
             }
         } catch (Throwable ignored) {}
     }

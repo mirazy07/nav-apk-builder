@@ -267,10 +267,8 @@ public final class UiKit {
 
     public static void enter(View v, int delayMs) {
         if (v == null) return;
-        v.setAlpha(0f);
-        v.setTranslationY(dp(v.getContext(), 10));
-        v.animate().alpha(1f).translationY(0f).setDuration(200).setStartDelay(delayMs)
-                .setInterpolator(new DecelerateInterpolator()).start();
+        v.setAlpha(1f);
+        v.setTranslationY(0f);
     }
 
     // ======================= 马里奥自绘装饰组件 =======================
