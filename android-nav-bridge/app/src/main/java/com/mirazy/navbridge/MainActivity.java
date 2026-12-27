@@ -3086,15 +3086,20 @@ public class MainActivity extends Activity {
             View v = root.getChildAt(i);
             if (v instanceof LinearLayout) {
                 LinearLayout outer = (LinearLayout) v;
-                if (outer.getChildCount() >= 2 && outer.getChildAt(0) instanceof LinearLayout) {
+                if (outer.getChildCount() >= 3 && outer.getChildAt(0) instanceof LinearLayout) {
                     StringBuilder hs = new StringBuilder();
                     LinearLayout head = (LinearLayout) outer.getChildAt(0);
                     for (int j = 0; j < head.getChildCount(); j++) {
                         View c = head.getChildAt(j);
                         if (c instanceof TextView) hs.append(((TextView) c).getText());
                     }
-                    if (hs.toString().contains(part) && outer.getChildAt(1) instanceof LinearLayout) {
-                        return (LinearLayout) outer.getChildAt(1);
+                    // UiKit.card 结构：child0=head, child1=分隔线 View, child2=body
+                    if (hs.toString().contains(part)) {
+                        for (int k = 1; k < outer.getChildCount(); k++) {
+                            if (outer.getChildAt(k) instanceof LinearLayout) {
+                                return (LinearLayout) outer.getChildAt(k);
+                            }
+                        }
                     }
                 }
             }
