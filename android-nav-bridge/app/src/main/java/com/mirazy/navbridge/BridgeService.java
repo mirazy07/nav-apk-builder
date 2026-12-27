@@ -1110,7 +1110,7 @@ public class BridgeService extends Service {
             PendingIntent pi = PendingIntent.getActivity(ctx, notifId, it,
                     PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0));
             Notification.Builder nb = (Build.VERSION.SDK_INT >= 26) ? new Notification.Builder(ctx, chId) : new Notification.Builder(ctx);
-            nb.setSmallIcon(R.drawable.ic_stat_nav)
+            nb.setSmallIcon(R.drawable.ic_stat_mario)
               .setLargeIcon(aiMarioLargeIcon(ctx))
               .setContentTitle(title)
               .setContentText(body != null ? body : "")
@@ -1154,7 +1154,7 @@ public class BridgeService extends Service {
                     ? new Notification.Builder(this, CH_ID) : new Notification.Builder(this);
             Notification n = b.setContentTitle("探路先锋 v" + NavStore.APP_VER)
                     .setContentText(text)
-                    .setSmallIcon(R.drawable.ic_stat_nav)
+                    .setSmallIcon(R.drawable.ic_stat_mario)
                     .setLargeIcon(aiMarioLargeIcon(this))
                     .setContentIntent(pi)
                     .setOngoing(true)
