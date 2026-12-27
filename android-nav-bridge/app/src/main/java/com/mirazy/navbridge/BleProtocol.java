@@ -293,15 +293,16 @@ public class BleProtocol {
         return b;
     }
 
-    /** 封面源分辨率：128x128 RGB565（32768 字节），配合副屏双线性放大到 160x160 画布 */
-    public static final int COVER_SIZE = 128;
+    /** 封面源分辨率：144x144 RGB565（41472 字节 < 45056 上限），配合副屏双线性放大到 160x160 画布 */
+    public static final int COVER_SIZE = 144;
 
-    /** 把 Bitmap 居中裁方并以高质量双线性缩放到 128x128 预编码为 RGB565（避免非方图拉伸变形） */
+    /** 把 Bitmap 居中裁方并以 ARGB_8888 高质量双线性缩放到 144x144，最后一次性量化 RGB565（避免中间低精度损失） */
     public static byte[] encodeCover565(Bitmap cover) {
         if (cover == null || cover.getWidth() <= 0 || cover.getHeight() <= 0) return null;
         try {
-            Bitmap scaled = Bitmap.createBitmap(COVER_SIZE, COVER_SIZE, Bitmap.Config.RGB_565);
+            Bitmap scaled = Bitmap.createBitmap(COVER_SIZE, COVER_SIZE, Bitmap.Config.ARGB_8888);
             android.graphics.Canvas canvas = new android.graphics.Canvas(scaled);
+            canvas.drawColor(android.graphics.Color.BLACK);
             android.graphics.Paint paint = new android.graphics.Paint(
                     android.graphics.Paint.FILTER_BITMAP_FLAG | android.graphics.Paint.ANTI_ALIAS_FLAG);
             float sw = cover.getWidth(), sh = cover.getHeight();
@@ -328,7 +329,7 @@ public class BleProtocol {
         }
     }
 
-    /** 音乐信息：[ver, flags, title_len u16, artist_len u16, lyric_len u16] + 文本 + 可选 128x128 RGB565 封面 */
+    /** 音乐信息：[ver, flags, title_len u16, artist_len u16, lyric_len u16] + 文本 + 可选 144x144 RGB565 封面 */
     public static byte[] packMusic(String title, String artist, String lyric,
                                    boolean playing, Bitmap cover) {
         return packMusic565(title, artist, lyric, playing, encodeCover565(cover));

@@ -2295,10 +2295,10 @@ public class MainActivity extends Activity {
         int selTh = sp.getInt("cfg_theme", -1);
         LinearLayout grid = new LinearLayout(this);
         grid.setOrientation(LinearLayout.VERTICAL);
-        for (int r = 0; r < 6; r++) {
+        for (int r = 0; r < 4; r++) {
             LinearLayout row = new LinearLayout(this);
-            for (int col = 0; col < 2; col++) {
-                final int idx = r * 2 + col;
+            for (int col = 0; col < 3; col++) {
+                final int idx = r * 3 + col;
                 LinearLayout card = new LinearLayout(this);
                 card.setOrientation(LinearLayout.VERTICAL);
                 card.setPadding(dp(7), dp(7), dp(7), dp(7));
@@ -2452,8 +2452,8 @@ public class MainActivity extends Activity {
     private void repositionCard(LinearLayout body, LinearLayout root, int idx) {
         try {
             View outer = (View) body.getParent();
-            if (outer != null && outer.getParent() == root) {
-                root.removeView(outer);
+            if (outer != null && outer.getParent() != null) {
+                ((ViewGroup) outer.getParent()).removeView(outer);
                 root.addView(outer, Math.min(idx, root.getChildCount()));
             }
         } catch (Throwable ignored) {}
@@ -2677,8 +2677,8 @@ public class MainActivity extends Activity {
         repositionCard(cRad, root1, 1);
         buildBadgeCard();
 
-        // ---------- 3. 巡航、高德镜像与周边快捷（Tab1） ----------
-        LinearLayout cMir = UiKit.card(this, root1, "巡航 · 高德镜像多数据源与周边找点", 3);
+        // ---------- 3. 巡航、高德镜像与周边快捷（归位到 Tab0「闯关导航」，与选路/巡航同页） ----------
+        LinearLayout cMir = UiKit.card(this, root0, "巡航 · 高德镜像多数据源与周边找点", 3);
         LinearLayout mRow1 = new LinearLayout(this);
         Button bMirrorTg = swBtn(mRow1, "切换高德App同步", UiKit.GLASS, 1);
         Button bMirrorFix = swBtn(mRow1, "一键修复高德同步", UiKit.ACCENT, 1);
@@ -2721,6 +2721,7 @@ public class MainActivity extends Activity {
         cMir.addView(pRow1, rowLp());
         cMir.addView(pRow2, rowLp());
         mirrorExtraText = swInfo(cMir, "", UiKit.TEXT_MID);
+        repositionCard(cMir, root0, 4); // 巡航/镜像/周边快捷找点固定在第一页「闯关导航」前段
 
         // ---------- 4. 来电提醒与骑行轨迹 GPX（Tab1） ----------
         LinearLayout cCall = UiKit.card(this, root1, "来电横幅提醒与骑行轨迹 GPX", 4);
@@ -3622,12 +3623,12 @@ public class MainActivity extends Activity {
         final int slot = badgeSlot;
         badgeUploading = true;
         badgeUploadBtn.setText("正在上传到槽位 " + slot + "…");
-        setTextIfDiff(badgeInfo, "正在准备 320x320 原生 JPEG 并通过 Wi-Fi 上传到槽位 " + slot + " …");
+        setTextIfDiff(badgeInfo, "正在准备 320x320 最高质量 JPEG 并通过 Wi-Fi 上传到槽位 " + slot + " …");
         new Thread(new Runnable() {
             @Override public void run() {
                 Bitmap flat = drawBadgeToBitmap();
                 java.util.List<byte[]> tiers = new java.util.ArrayList<byte[]>();
-                int[] quals = {90, 78, 66};
+                int[] quals = {98, 92, 84};
                 for (int q : quals) {
                     ByteArrayOutputStream bos = new ByteArrayOutputStream();
                     flat.compress(Bitmap.CompressFormat.JPEG, q, bos);
@@ -3636,7 +3637,8 @@ public class MainActivity extends Activity {
                 }
                 int startIdx = tiers.size() - 1;
                 for (int i = 0; i < tiers.size(); i++) {
-                    if (tiers.get(i).length <= 100000) { startIdx = i; break; }
+                    // 副屏 /api/badge 上限 260000B，留 20KB 余量，优先最高质量 98 不降档
+                    if (tiers.get(i).length <= 240000) { startIdx = i; break; }
                 }
                 String lastErr = "unknown";
                 String lastDetail = "";
@@ -3687,7 +3689,7 @@ public class MainActivity extends Activity {
                             badgeMask = joFinal.optInt("mask", badgeMask);
                             badgeSd = joFinal.optInt("sd", 0) == 1;
                             refreshBadgeSlotBtns();
-                            String msg = "槽位 " + slot + " 上传成功（320×320，" + kbFinal + "KB，尝试 " + attFinal + " 次）！副屏已切到电子徽章页。" +
+                            String msg = "槽位 " + slot + " 上传成功（320×320 高清，" + kbFinal + "KB，尝试 " + attFinal + " 次）！副屏已切到电子徽章页。" +
                                     (badgeSd ? "已同步保存到 TF 卡（断电不丢）。" : "当前未插 TF 卡：图片仅存在内存中，副屏断电/重启会清空；插 TF 卡可持久保存。");
                             setTextIfDiff(badgeInfo, msg + "\n已占用槽位掩码：" + occupiedText(badgeMask));
                             toast("徽章上传成功 → 槽位 " + slot);

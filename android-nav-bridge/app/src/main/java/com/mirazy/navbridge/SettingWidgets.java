@@ -83,7 +83,9 @@ public final class SettingWidgets {
         LinearLayout row = new LinearLayout(ctx);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, UiKit.dp(ctx, 9), 0, UiKit.dp(ctx, 9));
+        row.setPadding(0, UiKit.dp(ctx, 6), 0, UiKit.dp(ctx, 6));
+        row.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         LinearLayout left = new LinearLayout(ctx);
         left.setOrientation(LinearLayout.VERTICAL);

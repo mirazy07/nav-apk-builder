@@ -144,7 +144,8 @@ public class MediaBridge {
             long now = System.currentTimeMillis();
             // 通知栏抓到的封面若分辨率更高也参与择优；歌词仅在通知栏较新时兜底
             if (now - NavStore.notifCoverTs < 180000L) cover = biggerBitmap(cover, NavStore.notifCover);
-            if (artUri.length() > 0 && (cover == null || cover.getWidth() * cover.getHeight() < 256 * 256)) {
+            // 总是优先拉取 ART_URI 高清原图（有缓存、不重复解码），避免通知栏缩略图虽>=256px 实际发糊
+            if (artUri.length() > 0) {
                 Bitmap uriBmp = hiResArtForUri(ctx, artUri);
                 if (uriBmp != null) cover = biggerBitmap(cover, uriBmp);
             }
