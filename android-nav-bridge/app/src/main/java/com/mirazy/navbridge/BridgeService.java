@@ -1058,12 +1058,12 @@ public class BridgeService extends Service {
         } catch (Throwable ignored) {}
         NavStore.aiAlertDiag = nowHms() + " 已在手机上完成提醒处理 st=" + aiAlertState;
         // 用户已确认：立刻把副屏 AI 状态推回「进行中(2)」，APP 2s 内轮询同步回原状态
-        final String bipRaw;
+        String bipTmp = "192.168.88.181";
         try {
-            bipRaw = ctx.getSharedPreferences("navbridge", Context.MODE_PRIVATE)
-                    .getString("board_ip", "192.168.88.181").replace("http://", "").replace("https://", "").trim();
-        } catch (Throwable t) { bipRaw = "192.168.88.181"; }
-        final String bhost = (bipRaw != null && bipRaw.length() > 0) ? bipRaw : "192.168.88.181";
+            String raw = ctx.getSharedPreferences("navbridge", Context.MODE_PRIVATE).getString("board_ip", "192.168.88.181");
+            if (raw != null && raw.trim().length() > 0) bipTmp = raw.replace("http://", "").replace("https://", "").trim();
+        } catch (Throwable ignored) {}
+        final String bhost = bipTmp;
         final int pct = (aiAlertPct > 0 && aiAlertPct < 100) ? aiAlertPct : 50;
         final String nm = aiAlertName != null ? aiAlertName : "";
         final String md = aiAlertModel != null ? aiAlertModel : "";
