@@ -279,7 +279,8 @@ public final class RouteCandidates {
         int i = 1;
         for (AmapNav.RoutePlan r : list) {
             if (sb.length() > 0) sb.append('\n');
-            sb.append(i++).append(". ").append(String.format(Locale.US, "%d分钟 · %.1fkm", Math.max(1, r.totalDurS / 60), r.totalM / 1000.0));
+            sb.append(i++).append(". ").append(NavStore.fmtDur(r.totalDurS)).append(" · ")
+                    .append(String.format(Locale.US, "%.1fkm", r.totalM / 1000.0));
             if (r.lights >= 0) sb.append(" · 灯").append(r.lights);
             if (r.labelTag != null && r.labelTag.length() > 0) sb.append(" · ").append(r.labelTag);
         }

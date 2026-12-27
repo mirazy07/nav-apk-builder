@@ -34,8 +34,7 @@ public final class RideRecorder {
         public int points;
         public String label() {
             String km = meters < 1000 ? String.valueOf((int) meters + "米") : String.format(Locale.US, "%.2f公里", meters / 1000.0);
-            long mins = Math.max(0, (end - start) / 60000L);
-            return title + " · " + km + " · " + mins + "分钟 · 最高" + (int) maxKmh + "km/h";
+            return title + " · " + km + " · " + NavStore.fmtDur((end - start) / 1000L) + " · 最高" + (int) maxKmh + "km/h";
         }
     }
 

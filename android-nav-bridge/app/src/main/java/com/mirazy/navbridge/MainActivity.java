@@ -1658,7 +1658,7 @@ public class MainActivity extends Activity {
                     NavStore.lastGpsTs = System.currentTimeMillis();
                     NavStore.lastAmapMsg = "算路成功(" + originSrc + "/" + usedMode + ")：到「" + rp.name + "」全程 "
                             + String.format(java.util.Locale.US, "%.1f", rp.totalM / 1000.0)
-                            + "km（约 " + Math.max(1, rp.totalDurS / 60) + " 分钟，" + rp.steps.size() + " 个导航路段）"
+                            + "km（约 " + NavStore.fmtDur(rp.totalDurS) + "，" + rp.steps.size() + " 个导航路段）"
                             + (failLog.length() > 0 ? " · 自动降级：" + failLog : "");
                     final String originSrcFinal = originSrc;
                     sendServiceAction(BridgeService.ACTION_BEGIN_SESSION, NavStore.transport, true);
@@ -3017,7 +3017,7 @@ public class MainActivity extends Activity {
             for (int i = 0; i < list.size() && i < 3; i++) {
                 AmapNav.RoutePlan r = list.get(i);
                 final int idx = i;
-                String label = (i + 1) + ". " + Math.max(1, r.totalDurS / 60) + "分钟 · "
+                String label = (i + 1) + ". " + NavStore.fmtDur(r.totalDurS) + " · "
                         + String.format(java.util.Locale.US, "%.1f", r.totalM / 1000.0) + "km"
                         + (r.lights >= 0 ? " · 灯" + r.lights : "")
                         + (r.labelTag != null && r.labelTag.length() > 0 ? " · " + r.labelTag : "")

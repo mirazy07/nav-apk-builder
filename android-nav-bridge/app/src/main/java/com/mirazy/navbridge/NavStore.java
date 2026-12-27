@@ -3,7 +3,7 @@ package com.mirazy.navbridge;
 /** 跨服务共享的最新状态（内存 volatile） */
 public class NavStore {
     public static volatile String aiAlertDiag = "尚未拉取";
-    public static final String APP_VER = "3.17"; // 仅供内部日志识别，界面不展示版本号
+    public static final String APP_VER = "3.18"; // 仅供内部日志识别，界面不展示版本号
     public static volatile String notifMediaTitle = "";
     public static volatile String notifMediaArtist = "";
     public static volatile long notifMediaTs = 0L;
@@ -128,4 +128,11 @@ public class NavStore {
     // 测试模式截止时间（由电脑测试或内部调用使用）
     public static volatile boolean mirrorAmapEnabled = false;
     public static volatile long testModeUntil = 0L;
+
+    /** 统一时长文案：>=60 分钟显示「X小时Y分」，不足 1 小时显示「Y分钟」 */
+    public static String fmtDur(long durS) {
+        long mins = Math.max(1, durS / 60);
+        long hh = mins / 60, mm = mins % 60;
+        return hh > 0 ? (hh + "小时" + mm + "分") : (mins + "分钟");
+    }
 }
