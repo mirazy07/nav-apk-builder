@@ -2612,7 +2612,8 @@ public class MainActivity extends Activity {
         listBox.setOrientation(LinearLayout.VERTICAL);
         body.addView(listBox);
 
-        final Runnable render = new Runnable() {
+        final Runnable[] renderRef = new Runnable[1];
+        renderRef[0] = new Runnable() {
             @Override public void run() {
                 listBox.removeAllViews();
                 final org.json.JSONArray arr = loadMapFavs();
@@ -2662,7 +2663,7 @@ public class MainActivity extends Activity {
                                         @Override public void onClick(android.content.DialogInterface d, int which) {
                                             String s = ed.getText().toString().trim();
                                             if (s.length() == 0) { toast("名称不能为空"); return; }
-                                            try { arr.getJSONObject(idx).put("name", s); saveMapFavs(arr); render.run(); toast("已改名：" + s); }
+                                            try { arr.getJSONObject(idx).put("name", s); saveMapFavs(arr); renderRef[0].run(); toast("已改名：" + s); }
                                             catch (Throwable t) { toast("改名失败"); }
                                         }
                                     })
@@ -2672,7 +2673,7 @@ public class MainActivity extends Activity {
                     });
                     bDel.setOnClickListener(new View.OnClickListener() {
                         @Override public void onClick(View v) {
-                            try { arr.remove(idx); saveMapFavs(arr); render.run(); toast("已删除：" + nm); }
+                            try { arr.remove(idx); saveMapFavs(arr); renderRef[0].run(); toast("已删除：" + nm); }
                             catch (Throwable t) { toast("删除失败"); }
                         }
                     });
@@ -2689,7 +2690,7 @@ public class MainActivity extends Activity {
                 try {
                     org.json.JSONObject o = new org.json.JSONObject();
                     o.put("name", nm).put("lat", g[1]).put("lon", g[0]);
-                    arr.put(o); saveMapFavs(arr); nameIn.setText(""); coordIn.setText(""); render.run();
+                    arr.put(o); saveMapFavs(arr); nameIn.setText(""); coordIn.setText(""); renderRef[0].run();
                     toast("已收藏当前位置：" + nm);
                 } catch (Throwable t) { toast("收藏失败"); }
             }
@@ -2707,12 +2708,12 @@ public class MainActivity extends Activity {
                     org.json.JSONArray arr = loadMapFavs();
                     org.json.JSONObject o = new org.json.JSONObject();
                     o.put("name", nm).put("lat", a).put("lon", b);
-                    arr.put(o); saveMapFavs(arr); nameIn.setText(""); coordIn.setText(""); render.run();
+                    arr.put(o); saveMapFavs(arr); nameIn.setText(""); coordIn.setText(""); renderRef[0].run();
                     toast("已按坐标收藏：" + nm);
                 } catch (Throwable t) { toast("坐标格式不对：纬度,经度"); }
             }
         });
-        render.run();
+        renderRef[0].run();
         repositionCard(body, root0, 2);
     }
 
