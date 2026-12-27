@@ -124,7 +124,7 @@ public class MainActivity extends Activity {
     private boolean badgeSd = false, badgeUploading = false, badgeSlideOn = false;
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
 
-    // StopWatch 借鉴扩展卡片（内嵌地图 / 多候选路线 / 巡航与镜像 / 收音机播客 / 来电与轨迹）
+    // StopWatch 借鉴扩展卡片（内嵌地图 / 多候选路线 / 高德镜像 / 收音机播客 / 来电与轨迹）
     private com.amap.api.maps.MapView sdkMapView = null;
     private com.amap.api.maps.AMap sdkAMap = null;
     private EditText extraDestInput, sdkKeyInput, rssInput, mp3UrlInput;
@@ -2672,7 +2672,7 @@ public class MainActivity extends Activity {
         LinearLayout moreNav = new LinearLayout(this);
         moreNav.setOrientation(LinearLayout.VERTICAL);
         cCand.addView(moreNav, rowLp());
-        final Button bMoreNav = mkBtn("更多导航模式（SDK GPS / 模拟 / 巡航 / 高德预览） ▸", UiKit.GLASS, 13);
+        final Button bMoreNav = mkBtn("更多导航模式（SDK GPS / 模拟 / 高德预览） ▸", UiKit.GLASS, 13);
         bMoreNav.setLayoutParams(btnLp());
         cCand.addView(bMoreNav, rowLp());
         LinearLayout sdkNavRow = new LinearLayout(this);
@@ -2690,17 +2690,13 @@ public class MainActivity extends Activity {
             @Override public void onClick(View v) {
                 try { AmapSdkEngine.get(MainActivity.this).stopAll(); } catch (Throwable ignored) {}
                 NavStore.sdkNavActive = false; NavStore.cruiseActive = false;
-                toast("已停止内嵌 SDK 导航与巡航");
+                toast("已停止内嵌 SDK 导航");
             }
         });
 
-        LinearLayout cruiseRow = new LinearLayout(this);
-        btnCruiseToggle = swBtn(cruiseRow, "开启智能巡航", UiKit.GLASS, 1);
-        Button bOpenRouteBoard = swBtn(cruiseRow, "高德路线预览", UiKit.GLASS, 1);
-        moreNav.addView(cruiseRow, rowLp());
-        btnCruiseToggle.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { toggleSdkCruise(); }
-        });
+        LinearLayout routeRow = new LinearLayout(this);
+        Button bOpenRouteBoard = swBtn(routeRow, "高德路线预览", UiKit.GLASS, 1);
+        moreNav.addView(routeRow, rowLp());
         bOpenRouteBoard.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { launchAmapInternal(true); }
         });
@@ -2710,7 +2706,7 @@ public class MainActivity extends Activity {
             @Override public void onClick(View v) {
                 boolean open = moreNav.getVisibility() == View.VISIBLE;
                 moreNav.setVisibility(open ? View.GONE : View.VISIBLE);
-                bMoreNav.setText(open ? "更多导航模式（SDK GPS / 模拟 / 巡航 / 高德预览） ▸"
+                bMoreNav.setText(open ? "更多导航模式（SDK GPS / 模拟 / 高德预览） ▸"
                                       : "收起更多导航模式 ▾");
             }
         });
@@ -2839,8 +2835,8 @@ public class MainActivity extends Activity {
         repositionCard(cRad, root1, 1);
         buildBadgeCard();
 
-        // ---------- 3. 巡航、高德镜像与周边快捷（归位到 Tab0「闯关导航」，与选路/巡航同页） ----------
-        LinearLayout cMir = UiKit.card(this, root0, "巡航 · 高德镜像多数据源与周边找点", 3);
+        // ---------- 3. 高德镜像多数据源（归位到 Tab0「闯关导航」，与选路同页） ----------
+        LinearLayout cMir = UiKit.card(this, root0, "高德同步 · 镜像与无障碍读屏", 3);
         LinearLayout mRow1 = new LinearLayout(this);
         Button bMirrorTg = swBtn(mRow1, "切换高德App同步", UiKit.GLASS, 1);
         Button bMirrorFix = swBtn(mRow1, "一键修复高德同步", UiKit.ACCENT, 1);
@@ -2864,76 +2860,8 @@ public class MainActivity extends Activity {
                 }
             }
         });
-        SettingWidgets.subhead(cMir, "周边快捷找点（手机搜附近并算路线推到副屏选路线页，非收藏）");
-        String[] poiKws = {"加油站", "服务区", "停车场", "洗手间"};
-        LinearLayout pRow1 = new LinearLayout(this);
-        LinearLayout pRow2 = new LinearLayout(this);
-        for (int i = 0; i < poiKws.length; i++) {
-            final String kw = poiKws[i];
-            Button b = mkBtn(kw, UiKit.GLASS, 12);
-            b.setTextColor(UiKit.TEXT_HI);
-            if (i < 2) pRow1.addView(b, weightLp()); else pRow2.addView(b, weightLp());
-            b.setOnClickListener(new View.OnClickListener() {
-                @Override public void onClick(View v) {
-                    BridgeService.runPanelCommand(MainActivity.this, "POI|" + kw);
-                    toast("正在搜索附近「" + kw + "」并计算候选路线推到副屏…");
-                }
-            });
-        }
-        cMir.addView(pRow1, rowLp());
-        cMir.addView(pRow2, rowLp());
         mirrorExtraText = swInfo(cMir, "", UiKit.TEXT_MID);
-        SettingWidgets.divider(cMir);
-        SettingWidgets.subhead(cMir, "快捷找点收藏夹（点一下直接搜索并算路线推副屏）");
-        LinearLayout favRow = new LinearLayout(this);
-        favRow.setOrientation(LinearLayout.VERTICAL);
-        cMir.addView(favRow);
-        final LinearLayout favBox = favRow;
-        final Runnable renderFavs = new Runnable() {
-            @Override public void run() {
-                favBox.removeAllViews();
-                String raw = sp.getString("poi_favs", "加油站,服务区,停车场,洗手间");
-                String[] arr = raw.split(",");
-                LinearLayout line = new LinearLayout(MainActivity.this);
-                for (int i = 0; i < Math.min(arr.length, 8); i++) {
-                    final String kw = arr[i].trim();
-                    if (kw.length() == 0) continue;
-                    Button b = mkBtn(kw, UiKit.GLASS, 12);
-                    b.setTextColor(UiKit.TEXT_HI);
-                    b.setOnClickListener(new View.OnClickListener() {
-                        @Override public void onClick(View v) {
-                            BridgeService.runPanelCommand(MainActivity.this, "POI|" + kw);
-                            toast("正在搜索附近「" + kw + "」并算路线推副屏…");
-                        }
-                    });
-                    line.addView(b, weightLp());
-                    if (line.getChildCount() == 2) { favBox.addView(line, rowLp()); line = new LinearLayout(MainActivity.this); }
-                }
-                if (line.getChildCount() > 0) favBox.addView(line, rowLp());
-            }
-        };
-        renderFavs.run();
-        LinearLayout favEditRow = new LinearLayout(this);
-        final EditText favInput = UiKit.input(this, "添加常用找点（如：充电桩、洗车、药店）", "");
-        favEditRow.addView(favInput, new LinearLayout.LayoutParams(0, dp(44), 1));
-        Button bAddFav = mkBtn("＋收藏", UiKit.ACCENT, 13);
-        LinearLayout.LayoutParams afp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44));
-        afp.leftMargin = dp(6);
-        bAddFav.setLayoutParams(afp);
-        favEditRow.addView(bAddFav);
-        cMir.addView(favEditRow, rowLp());
-        bAddFav.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                String kw = favInput.getText().toString().trim();
-                if (kw.length() == 0) { toast("请输入找点名称"); return; }
-                String raw = sp.getString("poi_favs", "加油站,服务区,停车场,洗手间");
-                if (!raw.contains(kw)) sp.edit().putString("poi_favs", raw + "," + kw).apply();
-                favInput.setText("");
-                renderFavs.run();
-                toast("已加入快捷找点收藏：" + kw);
-            }
-        });
-        repositionCard(cMir, root0, 4); // 巡航/镜像/周边快捷找点固定在第一页「闯关导航」前段
+        repositionCard(cMir, root0, 4); // 高德同步镜像固定在第一页「闯关导航」前段
 
         // ---------- 4. 来电提醒与骑行轨迹 GPX（Tab1） ----------
         LinearLayout cCall = UiKit.card(this, root1, "来电横幅提醒与骑行轨迹 GPX", 4);
@@ -3517,31 +3445,6 @@ public class MainActivity extends Activity {
                 });
             }
         }, "sdk-start-nav").start();
-    }
-
-    private void toggleSdkCruise() {
-        if (NavStore.cruiseActive) {
-            AmapSdkEngine.get(this).stopAll();
-            NavStore.cruiseActive = false;
-            NavStore.sdkNavActive = false;
-            toast("已停止智能巡航");
-            refreshCallRideButtons();
-            return;
-        }
-        if (!Keys.hasSdkKey(this)) { toast("智能巡航需先填 Android Key 并重启 APP"); return; }
-        NavStore.mirrorAmapEnabled = false;
-        sp.edit().putBoolean("mirror_amap", false).apply();
-        refreshMirrorBtn();
-        BridgeService.notifySdkNavStarted(this);
-        new Thread(new Runnable() {
-            @Override public void run() {
-                AmapSdkEngine.get(MainActivity.this).startCruise();
-                try { Thread.sleep(400); } catch (InterruptedException ignored) {}
-                runOnUiThread(new Runnable() {
-                    @Override public void run() { toast("已请求开启智能巡航：" + AmapSdkEngine.statusText); }
-                });
-            }
-        }, "sdk-cruise").start();
     }
 
     private static final int[] BADGE_BG_COLORS = {
@@ -4326,10 +4229,6 @@ public class MainActivity extends Activity {
         if (btnRideToggle != null) {
             String t = RideRecorder.isEnabled() ? "轨迹自动记录：开" : "轨迹自动记录：关";
             if (!t.contentEquals(btnRideToggle.getText())) btnRideToggle.setText(t);
-        }
-        if (btnCruiseToggle != null) {
-            String t = NavStore.cruiseActive ? "关闭智能巡航（当前开启中）" : "开启智能巡航";
-            if (!t.contentEquals(btnCruiseToggle.getText())) btnCruiseToggle.setText(t);
         }
     }
 
