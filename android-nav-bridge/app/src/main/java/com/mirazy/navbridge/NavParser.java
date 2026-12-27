@@ -28,11 +28,11 @@ public class NavParser {
 
     private static final Pattern P_BRACKET = Pattern.compile("\\[([^\\]]{1,48})\\]");
     private static final Pattern P_D_THEN_T = Pattern.compile(
-            "(\\d+(?:\\.\\d+)?)\\s*(公里|千米|km|KM|Km|米|m|M)\\s*(?:之后|以后|后|，|,|、|：|:|\\||-)?\\s*(.{0,16}?(?:" + TURN_WORDS + "))");
+            "(\\d+(?:\\.\\d+)?)\\s*(公里|千米|km|KM|Km|米|m|M)\\s*(?:之后|以后|后|，|,|、|：|:|\\||-)?\\s*([^0-9]{0,20}?(?:" + TURN_WORDS + "))");
     private static final Pattern P_T_THEN_D = Pattern.compile(
-            "(" + TURN_WORDS + ")(?:[^0-9]{0,14}?)(\\d+(?:\\.\\d+)?)\\s*(公里|千米|km|KM|Km|米|m|M)");
+            "(" + TURN_WORDS + ")(?:[^0-9]{0,26}?)(\\d+(?:\\.\\d+)?)\\s*(公里|千米|km|KM|Km|米|m|M)");
     private static final Pattern P_QIANFANG_DIST = Pattern.compile(
-            "(?:前方|距离|距|距路口约?|路口约)\\s*[^0-9]{0,4}?(\\d+(?:\\.\\d+)?)\\s*(公里|千米|km|KM|Km|米|m|M)");
+            "(?:前方|还有|距离|距|距路口约?|路口约)\\s*[^0-9]{0,4}?(\\d+(?:\\.\\d+)?)\\s*(公里|千米|km|KM|Km|米|m|M)");
     private static final Pattern P_TURN_ANY = Pattern.compile("(" + TURN_WORDS + ")");
     private static final Pattern P_ROAD1 = Pattern.compile(
             "(?:进入|驶入|转入|行驶至|沿|沿着|走)\\s*([\\u4e00-\\u9fa5A-Za-z0-9]{1,12}(?:路|街|大道|巷|桥|高速|公路|环线|隧道|辅路|道))");
@@ -50,7 +50,8 @@ public class NavParser {
     public static boolean isNavigationText(String text) {
         if (text == null || text.trim().isEmpty()) return false;
         String clean = cleanTags(text);
-        if (P_AD.matcher(clean).find() && !P_D_THEN_T.matcher(clean).find() && !P_T_THEN_D.matcher(clean).find()) {
+        if (P_AD.matcher(clean).find() && !P_D_THEN_T.matcher(clean).find() && !P_T_THEN_D.matcher(clean).find()
+                && !(P_TURN_ANY.matcher(clean).find() && P_DIST_ANY.matcher(clean).find())) {
             return false;
         }
         if (P_NAV_KEYWORD.matcher(clean).find()) return true;
@@ -85,7 +86,8 @@ public class NavParser {
         String rawNorm = text.replaceAll("\\s+", " ").trim();
         if (!isNavigationText(rawNorm)) return null;
         String clean = cleanTags(rawNorm);
-        if (P_AD.matcher(clean).find() && !P_D_THEN_T.matcher(clean).find() && !P_T_THEN_D.matcher(clean).find()) {
+        if (P_AD.matcher(clean).find() && !P_D_THEN_T.matcher(clean).find() && !P_T_THEN_D.matcher(clean).find()
+                && !(P_TURN_ANY.matcher(clean).find() && P_DIST_ANY.matcher(clean).find())) {
             return null;
         }
 
@@ -235,7 +237,9 @@ public class NavParser {
             {"转向在前距离在后", "掉头 80米后 | 天府三街", "uturn", "80"},
             {"右转英文单位", "120 m 后右转驶入益州大道", "right", "120"},
             {"直行提示", "500米后直行通过路口 | 天府大道", "straight", "500"},
-            {"到达终点", "到达目的地，本次导航结束", "arrive", "-2"}
+            {"到达终点", "到达目的地，本次导航结束", "arrive", "-2"},
+            {"转向与距离夹长路名", "右转 | 进入人民南路辅路辅道 | 180米", "right", "180"},
+            {"距离与转向夹长路名", "220米后 | 进入益州大道中段 | 左转", "left", "220"}
         };
         int pass = 0;
         StringBuilder sb = new StringBuilder();
@@ -257,7 +261,7 @@ public class NavParser {
         boolean adBlocked = parse("com.autonavi.minimap", ad) == null && !isNavigationText(ad);
         if (adBlocked) pass++;
         sb.append(adBlocked ? "✔ " : "✘ ").append("广告过滤 → ").append(adBlocked ? "已拦截" : "误识别").append('\n');
-        return "自检通过 " + pass + "/9\n" + sb.toString();
+        return "自检通过 " + pass + "/" + (cases.length + 1) + "\n" + sb.toString();
     }
 
     private static String turnCn(String t) {

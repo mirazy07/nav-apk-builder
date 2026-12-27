@@ -67,6 +67,7 @@ public class BridgeService extends Service {
     public static final String ACTION_DEMO_MAP = "com.mirazy.navbridge.DEMO_MAP";
     public static final String ACTION_PUSH_CFG = "com.mirazy.navbridge.PUSH_CFG";
     public static final String ACTION_WAKE_ONLY = "com.mirazy.navbridge.WAKE_ONLY";
+    public static final String ACTION_AI_ALERT_DONE = "com.mirazy.navbridge.AI_ALERT_DONE";
 
     private static final String CH_ID = "nav_bridge_ch";
     private static final int NOTIF_ID = 2002;
@@ -108,6 +109,7 @@ public class BridgeService extends Service {
     private JSONArray smoothRoadsJson = new JSONArray();
     private int smoothRemM = 0, smoothRemS = 0, smoothProgress = 0, smoothEtaH = -1, smoothEtaM = -1;
     private String lastMusicSig = null;
+    private long lastMusicBleHeartbeatMs = 0L;
     private String lastMusicSongKey = null;
     private Bitmap lastCoverSrc = null;
     private String lastCoverKey = "";
@@ -770,6 +772,10 @@ public class BridgeService extends Service {
             NavStore.transport = transport;
             getSharedPreferences("navbridge", MODE_PRIVATE).edit().putString("transport", transport).apply();
 
+            if (ACTION_AI_ALERT_DONE.equals(action)) {
+                markAiAlertHandledStatic(this);
+                return START_NOT_STICKY;
+            }
             if (ACTION_SCAN_BT.equals(action)) {
                 kickBleScan();
                 return START_STICKY;
@@ -852,6 +858,8 @@ public class BridgeService extends Service {
     public static volatile String aiAlertName = "";
     public static volatile String aiAlertModel = "";
     public static volatile long aiAlertCardSeq = 0L;
+    public static volatile String aiAlertDetail = "";
+    public static volatile long aiAlertSeq = 0L;
     private static ScheduledExecutorService sAiAlertExec = null;
     private static final Object sAiLock = new Object();
     private static Context sAiAppCtx = null;
@@ -949,7 +957,10 @@ public class BridgeService extends Service {
             int pct = j.optInt("pct", 0);
             String nm = j.optString("name", "");
             String md = j.optString("model", "");
+            String dt = j.optString("detail", "");
             aiAlertState = st; aiAlertPct = pct; aiAlertName = nm; aiAlertModel = md;
+            aiAlertDetail = (dt != null) ? dt : "";
+            aiAlertSeq = seq;
 
             int prevSt = aiAlertLastState;
             boolean first = (aiAlertLastSeq < 0L);
@@ -975,8 +986,8 @@ public class BridgeService extends Service {
                     }
                 } else if (st == 0) {
                     aiAlertLastWorkNotifTask = "";
-                    boolean pushIdle = sp.getBoolean("ai_push_idle", true);
-                    if (pushIdle && !first && prevSt != 0 && prevSt != -1) {
+                    boolean pushIdle = sp.getBoolean("ai_push_idle", false);
+                    if (pushIdle && !first && prevSt == 2) {
                         String res = postAiCustomNotificationStatic(app, 4105, AI_PROG_CH, "AI 任务进度提醒", false,
                                 "无进行中的 AI 任务", (nm != null && nm.length() > 0 && !nm.equals("暂无进行中的任务") ? nm : "AI 已空闲，当前未检测到运行中的任务"), 0xFF6B7280);
                         notified = true;
@@ -1010,10 +1021,35 @@ public class BridgeService extends Service {
         }
     }
 
+    /** 手机端完成本条 AI 提醒处理：清掉确认/完成/进度通知，并持久记录已处理的副屏事件 seq，防止卡片重启复弹。 */
+    public static void markAiAlertHandledStatic(Context ctx) {
+        if (ctx == null) return;
+        try {
+            android.app.NotificationManager nmgr = (android.app.NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nmgr != null) { nmgr.cancel(4101); nmgr.cancel(4102); nmgr.cancel(4104); nmgr.cancel(4105); }
+        } catch (Throwable ignored) {}
+        try {
+            ctx.getSharedPreferences("navbridge", Context.MODE_PRIVATE).edit()
+                    .putLong("ai_alert_dismiss_seq", aiAlertSeq)
+                    .putInt("ai_alert_dismiss_st", aiAlertState).apply();
+        } catch (Throwable ignored) {}
+        NavStore.aiAlertDiag = nowHms() + " 已在手机上完成提醒处理 st=" + aiAlertState;
+    }
+
+    /** 下拉通知左侧大图标：统一使用全彩马里奥桌面图标（圆角方形原图），杜绝状态/通知左侧不是马里奥。 */
+    private static android.graphics.Bitmap aiMarioLargeIcon(Context ctx) {
+        try {
+            return android.graphics.BitmapFactory.decodeResource(ctx.getResources(), R.mipmap.ic_launcher);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
     public static String testAiNotificationNow(Context ctx) {
         startAiAlertLoopStatic(ctx);
         String res = postAiTaskNotificationStatic(ctx.getApplicationContext(), 1, 50, "这是一条测试提醒：副屏与手机通知已连通", "WorkBuddy");
         aiAlertState = 1; aiAlertPct = 50; aiAlertName = "这是一条测试提醒"; aiAlertModel = "WorkBuddy";
+        aiAlertDetail = "这是一条测试提醒：副屏与手机通知已连通，确认问题与完成结果会完整显示在这里。";
         aiAlertCardSeq = System.currentTimeMillis();
         NavStore.aiAlertDiag = nowHms() + " 手动测试:" + res;
         return res;
@@ -1031,12 +1067,17 @@ public class BridgeService extends Service {
     }
 
     private static String postAiTaskNotificationStatic(Context ctx, int st, int pct, String nm, String md) {
-        String title = (st == 1) ? "AI 任务需要你来确认" : "AI 任务已完成";
-        String body = (nm != null && nm.length() > 0) ? nm : "当前任务";
+        String title = (st == 1) ? "AI 待你确认 · 点击查看并处理" : "AI 任务已完成 · 查看结果";
+        String shortNm = (nm != null && nm.length() > 0) ? nm : "当前任务";
+        String full = (aiAlertDetail != null && aiAlertDetail.length() > 0) ? aiAlertDetail : shortNm;
         String mds = (md != null && md.length() > 0) ? md : "WorkBuddy";
         int color = (st == 1) ? 0xFFFF8A00 : 0xFF22C55E;
+        String big = (st == 1 ? "确认/提问内容：\n" : "任务完成结论：\n") + full
+                + "\n\n模型：" + mds + (st == 1 ? "" : (" · 进度 " + pct + "%"))
+                + (st == 1 ? "\n· 点下方「标记已办」在手机完成提醒处理；电脑权限弹窗需在电脑前确认"
+                           : "\n· 可点「标记已办」或进 APP「复制内容」在手机完成处理");
         return postAiCustomNotificationStatic(ctx, st == 1 ? 4101 : 4102, AI_ALERT_CH, "AI 任务确认与完成提醒", true,
-                title, body, color, body + "\n模型：" + mds + " · 进度 " + pct + "%");
+                title, shortNm, color, big);
     }
 
     private static String postAiCustomNotificationStatic(Context ctx, int notifId, String chId, String chName,
@@ -1062,14 +1103,17 @@ public class BridgeService extends Service {
                 NotificationChannel got = nmgr.getNotificationChannel(chId);
                 if (got != null && got.getImportance() <= NotificationManager.IMPORTANCE_LOW) return "渠道被设为静默(请到通知设置调高)";
             }
+            boolean isAiCardNotif = (notifId == 4101 || notifId == 4102);
             Intent it = new Intent(ctx, MainActivity.class);
+            if (isAiCardNotif) it.putExtra("open_ai_alert", true);
             it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
             PendingIntent pi = PendingIntent.getActivity(ctx, notifId, it,
                     PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0));
             Notification.Builder nb = (Build.VERSION.SDK_INT >= 26) ? new Notification.Builder(ctx, chId) : new Notification.Builder(ctx);
             nb.setSmallIcon(R.drawable.ic_stat_nav)
+              .setLargeIcon(aiMarioLargeIcon(ctx))
               .setContentTitle(title)
-              .setContentText(bigBody.length() > 90 ? bigBody.substring(0, 90) : bigBody)
+              .setContentText(body != null ? body : "")
               .setStyle(new Notification.BigTextStyle().bigText(bigBody))
               .setPriority(highPriority ? Notification.PRIORITY_HIGH : Notification.PRIORITY_DEFAULT)
               .setColor(color)
@@ -1077,6 +1121,19 @@ public class BridgeService extends Service {
               .setAutoCancel(true)
               .setContentIntent(pi);
             if (Build.VERSION.SDK_INT < 26 && highPriority) nb.setDefaults(Notification.DEFAULT_SOUND | Notification.DEFAULT_VIBRATE);
+            if (isAiCardNotif) {
+                Intent doneIt = new Intent(ctx, BridgeService.class);
+                doneIt.setAction(ACTION_AI_ALERT_DONE);
+                PendingIntent donePi = PendingIntent.getService(ctx, notifId + 1000, doneIt,
+                        PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0));
+                nb.addAction(0, "标记已办", donePi);
+                Intent openIt = new Intent(ctx, MainActivity.class);
+                openIt.putExtra("open_ai_alert", true);
+                openIt.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                PendingIntent openPi = PendingIntent.getActivity(ctx, notifId + 2000, openIt,
+                        PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0));
+                nb.addAction(0, "在手机上处理", openPi);
+            }
             nmgr.notify(notifId, nb.build());
             return "已发出";
         } catch (Throwable t) {
@@ -1098,6 +1155,7 @@ public class BridgeService extends Service {
             Notification n = b.setContentTitle("探路先锋 v" + NavStore.APP_VER)
                     .setContentText(text)
                     .setSmallIcon(R.drawable.ic_stat_nav)
+                    .setLargeIcon(aiMarioLargeIcon(this))
                     .setContentIntent(pi)
                     .setOngoing(true)
                     .build();
@@ -1356,7 +1414,8 @@ public class BridgeService extends Service {
             String msig = songKey + "|" + NavStore.musicPlaying + "|" + NavStore.musicLyric
                     + "|" + (cachedCover565 != null ? "c1" : "c0");
             boolean songChanged = !songKey.equals(lastMusicSongKey);
-            boolean needSend = !msig.equals(lastMusicSig) || !bleMusicSessionActive || (songChanged && bleReady);
+            boolean needSend = !msig.equals(lastMusicSig) || !bleMusicSessionActive || (songChanged && bleReady)
+                    || (NavStore.musicTitle.length() > 0 && now - lastMusicBleHeartbeatMs >= 8000L);
             if (needSend && (NavStore.musicTitle.length() > 0 || bleMusicSessionActive)) {
                 boolean wantCover = !NavStore.musicTitle.isEmpty()
                         && (songChanged || !coverSentForSong || !bleMusicSessionActive)
@@ -1365,6 +1424,7 @@ public class BridgeService extends Service {
                     byte[] mp = BleProtocol.packMusic565(NavStore.musicTitle, NavStore.musicArtist,
                             NavStore.musicLyric, NavStore.musicPlaying, wantCover ? cachedCover565 : null);
                     bleClient.sendMusic(mp);
+                    lastMusicBleHeartbeatMs = now;
                     lastMusicSig = msig;
                     lastMusicSongKey = songKey;
                     bleMusicSessionActive = true;
@@ -1831,6 +1891,7 @@ public class BridgeService extends Service {
     private static final java.util.concurrent.ExecutorService sMusHttpExec = Executors.newFixedThreadPool(2);
     private static volatile String sWifiMusSig = null;
     private static volatile String sWifiMusSong = null;
+    private static volatile long sWifiMusFullOkMs = 0L;
     private static volatile boolean sWifiCovSent = false;
     private static volatile long sWifiMusLastMs = 0L;
     private static volatile long sWifiMusFailUntil = 0L;
@@ -1858,22 +1919,28 @@ public class BridgeService extends Service {
         final String lyric = NavStore.musicLyric != null ? NavStore.musicLyric : "";
         final boolean clearOnly = (title.length() == 0);
         final String songKey = title + "|" + artist;
+        boolean hbOnlyLocal = false;
         synchronized (sMusLock) {
             if (sWifiMusBusy.get()) return;
+            hbOnlyLocal = false;
             if (!forceOpen) {
                 if (now - sWifiMusLastMs < 1300L || now < sWifiMusFailUntil) return;
                 if (clearOnly && sWifiMusSig == null) return;
                 String sig0 = songKey + "|" + NavStore.musicPlaying + "|" + lyric + "|"
                         + (NavStore.musicCover != null ? "c1" : "c0");
-                if (!clearOnly && sig0.equals(sWifiMusSig)) return;
+                if (!clearOnly && sig0.equals(sWifiMusSig)) {
+                    if (now - sWifiMusFullOkMs < 10000L) return;
+                    hbOnlyLocal = true; // 同曲超过10s低频心跳自愈重发文本帧（不带封面大图、保留板端封面）
+                }
             } else {
                 if (clearOnly) return; // 强制唤醒时若没有歌名，不发空包清掉已有缓存歌名
             }
             sWifiMusLastMs = now;
         }
+        final boolean hbOnly = hbOnlyLocal;
 
         byte[] cov = null;
-        if (!clearOnly && NavStore.musicCover != null) {
+        if (!clearOnly && !hbOnly && NavStore.musicCover != null) {
             try { cov = BleProtocol.encodeCover565(NavStore.musicCover); } catch (Throwable ignored) {}
         }
         final boolean hasCov = (cov != null);
@@ -1886,7 +1953,9 @@ public class BridgeService extends Service {
                     boolean ok = postWifiBytesRetStatic("/music", pkt);
                     synchronized (sMusLock) {
                         if (ok) {
-                            sWifiMusSig = clearOnly ? null : sig;
+                            if (clearOnly) sWifiMusSig = null;
+                            else if (!hbOnly) sWifiMusSig = sig;
+                            sWifiMusFullOkMs = System.currentTimeMillis();
                             sWifiMusSong = clearOnly ? null : songKey;
                             if (hasCov) sWifiCovSent = true;
                             lastMusicWifiDiag = clearOnly ? "已通知副屏清空歌曲"

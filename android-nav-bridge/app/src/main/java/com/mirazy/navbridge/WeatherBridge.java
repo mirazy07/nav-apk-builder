@@ -371,9 +371,26 @@ public class WeatherBridge {
     }
 
     /** 逆地理编码：优先 BigDataCloud zh-Hans（简体、0.3s，避免国内 Nominatim 超时与繁体区名）；无 GPS 时信 ipwho.is 中文城市 */
+    private static String jsonStrField(JSONObject o, String k) {
+        if (o == null) return "";
+        Object v = o.opt(k);
+        if (!(v instanceof String)) return "";
+        String s = ((String) v).trim();
+        if (s.startsWith("[") || s.equals("null")) return "";
+        return s;
+    }
+
+    private static String joinCityDistrict(String city, String district, String province) {
+        String c = locHasCjk(city) ? city : (locHasCjk(province) ? province : "");
+        String d = locHasCjk(district) ? district : "";
+        if (d.length() == 0) return c;
+        if (c.length() == 0 || d.startsWith(c)) return d;
+        return c + d;
+    }
+
     private static void fillPlaceAndLandmark(SharedPreferences sp, WeatherData d, double lat, double lon,
                                              boolean fromGps, String ipCity) {
-        String gk = String.format(Locale.US, "%.2f,%.2f,%b,%s", lat, lon, fromGps, ipCity == null ? "" : ipCity);
+        String gk = "v2loc|" + String.format(Locale.US, "%.2f,%.2f,%b,%s", lat, lon, fromGps, ipCity == null ? "" : ipCity);
         long now = System.currentTimeMillis();
         String loc = "", lmk = "";
         if (gk.equals(s_geoKey) && now - s_geoAt < 15 * 60 * 1000L && s_geoLoc.length() > 0) {
@@ -381,9 +398,35 @@ public class WeatherBridge {
             return;
         }
 
-        // 无 GPS 时：IP 只能可靠到城市级，直接用中文城市名（如 成都），不把 IP 中心点所在区县误当用户所在区
         if (!fromGps && ipCity != null && locHasCjk(ipCity)) {
-            loc = capChars(ipCity, 8);
+            loc = capChars(ipCity, 9);
+        }
+
+        // 优先高德逆地理编码：精确拼「城市+区/县」（如 成都市武侯区），直辖市 city 为 JSONArray 时取 province
+        if (fromGps && loc.length() == 0) {
+            String amapKey = "";
+            try { amapKey = sp.getString("amap_key", "").trim(); } catch (Throwable ignored) {}
+            if (amapKey.length() > 0) {
+                try {
+                    String u = String.format(Locale.US,
+                            "https://restapi.amap.com/v3/geocode/regeo?location=%.5f,%.5f&extensions=base&key=", lon, lat) + amapKey;
+                    JSONObject rj = new JSONObject(new String(httpGet(u, null, 3000, 3500), StandardCharsets.UTF_8));
+                    JSONObject rg = rj.optJSONObject("regeocode");
+                    if (rg != null) {
+                        JSONObject ac = rg.optJSONObject("addressComponent");
+                        if (ac != null) {
+                            String cand = joinCityDistrict(jsonStrField(ac, "city"), jsonStrField(ac, "district"), jsonStrField(ac, "province"));
+                            if (locHasCjk(cand)) loc = cand;
+                        }
+                        JSONArray pois = rg.optJSONArray("pois");
+                        if (pois != null && pois.length() > 0) {
+                            JSONObject p0 = pois.optJSONObject(0);
+                            String nm = p0 != null ? jsonStrField(p0, "name") : "";
+                            if (!lmkIsJunk(nm, loc)) lmk = nm;
+                        }
+                    }
+                } catch (Throwable ignored) {}
+            }
         }
 
         if (fromGps || loc.length() == 0) {
@@ -392,34 +435,35 @@ public class WeatherBridge {
                         "https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=%.5f&longitude=%.5f&localityLanguage=zh-Hans", lat, lon);
                 JSONObject j = new JSONObject(new String(httpGet(u, null, 3000, 3500), StandardCharsets.UTF_8));
                 if (loc.length() == 0) {
-                    String cand = firstNonEmpty(j, "locality", "city", "principalSubdivision");
+                    String cand = joinCityDistrict(jsonStrField(j, "city"), jsonStrField(j, "locality"), jsonStrField(j, "principalSubdivision"));
                     if (locHasCjk(cand)) loc = cand;
-                    if (loc.endsWith("市") && loc.length() > 2 && !loc.endsWith("区")) loc = loc.substring(0, loc.length() - 1);
                 }
-                JSONObject li = j.optJSONObject("localityInfo");
-                JSONArray inf = li != null ? li.optJSONArray("informative") : null;
-                String best = "";
-                String kw = "塔|桥|公园|广场|山|湖|寺|庙|馆|中心|大厦|景区|地标|步行街|城楼|纪念碑";
-                if (inf != null) {
-                    for (int i = 0; i < inf.length(); i++) {
-                        JSONObject it = inf.optJSONObject(i);
-                        if (it == null) continue;
-                        String nm = it.optString("name", "").trim();
-                        if (lmkIsJunk(nm, loc)) continue;
-                        if (nm.endsWith("区") || nm.endsWith("县") || nm.endsWith("市") || nm.endsWith("街道") || nm.endsWith("镇")) continue;
-                        if (nm.equals(j.optString("city", "")) || nm.equals(j.optString("principalSubdivision", ""))) continue;
-                        if (nm.matches(".*(" + kw + ").*")) { best = nm; break; }
+                if (lmk.length() == 0) {
+                    JSONObject li = j.optJSONObject("localityInfo");
+                    JSONArray inf = li != null ? li.optJSONArray("informative") : null;
+                    String best = "";
+                    String kw = "塔|桥|公园|广场|山|湖|寺|庙|馆|中心|大厦|景区|地标|步行街|城楼|纪念碑";
+                    if (inf != null) {
+                        for (int i = 0; i < inf.length(); i++) {
+                            JSONObject it = inf.optJSONObject(i);
+                            if (it == null) continue;
+                            String nm = it.optString("name", "").trim();
+                            if (lmkIsJunk(nm, loc)) continue;
+                            if (nm.endsWith("区") || nm.endsWith("县") || nm.endsWith("市") || nm.endsWith("街道") || nm.endsWith("镇")) continue;
+                            if (nm.equals(j.optString("city", "")) || nm.equals(j.optString("principalSubdivision", ""))) continue;
+                            if (nm.matches(".*(" + kw + ").*")) { best = nm; break; }
+                        }
                     }
+                    if (!lmkIsJunk(best, loc)) lmk = best;
                 }
-                if (!lmkIsJunk(best, loc)) lmk = best;
             } catch (Throwable ignored) {}
         }
 
         if (loc.length() == 0 && ipCity != null && locHasCjk(ipCity)) loc = ipCity;
-        if (loc.length() == 0 && !locHasCjk(d.loc)) loc = sp.getString("w_loc", "");
+        if (loc.length() == 0 && !locHasCjk(d.loc)) loc = sp.getString("w_loc_city", "");
         if (!locHasCjk(loc)) loc = locHasCjk(ipCity) ? ipCity : "";
 
-        loc = capChars(loc, 8);
+        loc = capChars(loc, 9);
         lmk = lmkIsJunk(lmk, loc) ? "" : capChars(lmk, 9);
         d.loc = loc;
         d.lmk = lmk;
@@ -427,7 +471,7 @@ public class WeatherBridge {
         s_geoAt = now;
         s_geoLoc = loc;
         s_geoLmk = lmk;
-        try { sp.edit().putString("w_loc", loc).putString("w_lmk", lmk).apply(); } catch (Throwable ignored) {}
+        try { sp.edit().putString("w_loc_city", loc).putString("w_loc", loc).putString("w_lmk", lmk).apply(); } catch (Throwable ignored) {}
     }
 
     private static JSONObject qwGet(String host, String path, String key) throws Exception {

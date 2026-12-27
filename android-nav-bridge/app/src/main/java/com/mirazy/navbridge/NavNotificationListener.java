@@ -55,7 +55,9 @@ public class NavNotificationListener extends NotificationListenerService {
     public static boolean rebindAndScan(Context ctx) {
         try {
             ComponentName cn = new ComponentName(ctx, NavNotificationListener.class);
-            if (sInstance == null) {
+            if (sInstance == null || !NavStore.listenerConnected) {
+                // 半断连/实例残留（sInstance!=null 但系统未连接）也必须真 requestRebind，绝不调 scanActiveNow 谎报 true
+                NavStore.listenerConnected = false;
                 try { requestRebind(cn); } catch (Throwable ignored) {}
                 return false;
             }
@@ -190,21 +192,21 @@ public class NavNotificationListener extends NotificationListenerService {
                     NavStore.latestNav = r;
                     NavStore.mirrorParseCount++;
                     NavStore.amapNotifPresent = true;
-                    NavStore.mirrorRaw = r.raw;
+                    NavStore.recordMirrorRaw(appLabel(pkg), text, true, "解析成功：" + turnCn(r.turn) + (r.distKnown ? " " + r.dist + "米" : "（距离未读出）"));
                     NavStore.mirrorDiag = "解析成功：" + turnCn(r.turn) + (r.distKnown ? " " + r.dist + "米" : "（距离未读出）")
                             + (r.road.length() > 0 ? " · " + r.road : "")
                             + (r.eta.length() > 0 ? " · 预计" + r.eta : "");
                     NavStore.lastNotifSummary = appLabel(pkg) + " → " + turnCn(r.turn)
                             + (r.distKnown ? " " + r.dist + "米" : "") + "\n原文：" + r.raw;
                 } else {
-                    // 未识别为导航（可能是启动页/推荐/普通消息），如实记录原文供自检面板展示
-                    String shortTxt = text.length() > 110 ? text.substring(0, 110) : text;
-                    NavStore.mirrorRaw = shortTxt;
-                    NavStore.mirrorDiag = "收到" + appLabel(pkg) + "通知但未解析出转向/距离"
-                            + (navText ? "（缺少转向或距离证据）" : "（非导航转向文本）") + "：" + shortTxt;
+                    // 未识别为导航：保留完整原文（上限800字）供自检面板一键复制/分享，不再截断到110字
+                    String verdictBad = "收到" + appLabel(pkg) + "通知但未解析出转向/距离"
+                            + (navText ? "（缺少距离或转向证据）" : "（非导航转向文本）");
+                    String fullCut = text.length() > 800 ? text.substring(0, 800) : text;
+                    if (prevRaw != null && prevRaw.equals(fullCut)) return;
+                    NavStore.recordMirrorRaw(appLabel(pkg), text, false, verdictBad);
+                    NavStore.mirrorDiag = verdictBad + "（完整原文见下方，可复制或分享）";
                     NavStore.lastNotifSummary = NavStore.mirrorDiag;
-                    // 避免同一条非导航通知高频重复刷屏
-                    if (prevRaw != null && prevRaw.equals(shortTxt)) return;
                 }
             }
         } catch (Throwable t) {

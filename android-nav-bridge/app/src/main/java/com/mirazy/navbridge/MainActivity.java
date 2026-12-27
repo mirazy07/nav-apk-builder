@@ -65,6 +65,9 @@ public class MainActivity extends Activity {
     private TextView statusText, selectedPoiText;
     private Button btnBle, btnWifi, btnBike, btnCar, btnWalk, btnMotor, btnMirror;
     private TextView mirrorDiagText;
+    private TextView mirrorRawText;
+    private Runnable repairVerifyTask;
+    private AlertDialog repairDialog;
     private UiKit.MarioDashView marioDash;
 
     private String mode = "car";
@@ -236,18 +239,29 @@ public class MainActivity extends Activity {
         aiAlertBody.setPadding(0, dp(5), 0, dp(4));
         aiAlertCard.addView(aiAlertBody);
         LinearLayout acRow = new LinearLayout(this);
-        acRow.setGravity(Gravity.END);
-        Button bAcOk = mkBtn("知道了", Color.rgb(80, 90, 105), 12);
-        acRow.addView(bAcOk, new LinearLayout.LayoutParams(dp(104), dp(44)));
-        aiAlertCard.addView(acRow);
-        bAcOk.setOnClickListener(new View.OnClickListener() {
+        acRow.setGravity(Gravity.CENTER_VERTICAL);
+        Button bAiCopy = mkBtn("复制内容", UiKit.ACCENT, 13);
+        Button bAiDone = mkBtn("标记已办", UiKit.GREEN, 13);
+        acRow.addView(bAiCopy, weightLp());
+        acRow.addView(bAiDone, weightLp());
+        aiAlertCard.addView(acRow, rowLp());
+        bAiCopy.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                String nm = (BridgeService.aiAlertDetail != null && BridgeService.aiAlertDetail.length() > 0)
+                        ? BridgeService.aiAlertDetail : BridgeService.aiAlertName;
+                try {
+                    android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                    if (cm != null) cm.setPrimaryClip(android.content.ClipData.newPlainText("AI任务内容", nm));
+                    toast("已复制完整 AI 内容到剪贴板");
+                } catch (Throwable t) { toast("复制失败"); }
+            }
+        });
+        bAiDone.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 aiAlertDismissedSeq = BridgeService.aiAlertCardSeq;
                 aiAlertCard.setVisibility(View.GONE);
-                try {
-                    android.app.NotificationManager nmgr = (android.app.NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-                    if (nmgr != null) { nmgr.cancel(4101); nmgr.cancel(4102); }
-                } catch (Throwable ignored) {}
+                BridgeService.markAiAlertHandledStatic(MainActivity.this);
+                toast("已在手机上完成本条 AI 提醒处理");
             }
         });
         root.addView(aiAlertCard);
@@ -454,6 +468,44 @@ public class MainActivity extends Activity {
         mirrorDiagText.setLineSpacing(0, 1.3f);
         mirrorBox.addView(mirrorDiagText);
 
+        TextView rawHint = UiKit.hint(this, "抓不到转向距离时：先点「读取当前高德通知」，再点「分享通知原文」发到微信/QQ 给开发者按原文补规则：");
+        mirrorBox.addView(rawHint);
+        mirrorRawText = new TextView(this);
+        mirrorRawText.setTextSize(12f);
+        mirrorRawText.setTextColor(UiKit.TEXT_MID);
+        mirrorRawText.setTypeface(UiKit.font(false));
+        mirrorRawText.setLineSpacing(0, 1.25f);
+        mirrorRawText.setTextIsSelectable(true);
+        mirrorBox.addView(mirrorRawText);
+        LinearLayout rawBtnRow = new LinearLayout(this);
+        Button bCopyRaw = mkBtn("复制通知原文", UiKit.GLASS, 13);
+        Button bShareRaw = mkBtn("分享通知原文", UiKit.ACCENT, 13);
+        rawBtnRow.addView(bCopyRaw, weightLp());
+        rawBtnRow.addView(bShareRaw, weightLp());
+        mirrorBox.addView(rawBtnRow, rowLp());
+        bCopyRaw.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(android.content.Context.CLIPBOARD_SERVICE);
+                if (cm != null) {
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("高德通知原文", buildMirrorRawReport()));
+                    toast("已复制完整通知原文，可直接粘贴发给开发者");
+                }
+            }
+        });
+        bShareRaw.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                try {
+                    Intent send = new Intent(Intent.ACTION_SEND);
+                    send.setType("text/plain");
+                    send.putExtra(Intent.EXTRA_SUBJECT, "探路先锋·高德通知原文");
+                    send.putExtra(Intent.EXTRA_TEXT, buildMirrorRawReport());
+                    startActivity(Intent.createChooser(send, "发送高德通知原文"));
+                } catch (Throwable e) {
+                    toast("调起分享失败，请改用「复制通知原文」");
+                }
+            }
+        });
+
         LinearLayout mrRow1 = new LinearLayout(this);
         Button bFixMirror = mkBtn("一键修复同步", UiKit.GREEN, 13);
         Button bReadNow = mkBtn("读取当前高德通知", UiKit.GLASS, 13);
@@ -471,7 +523,7 @@ public class MainActivity extends Activity {
                 toast((conn ? "监听服务在线：" : "已请求系统重新绑定监听服务：") + NavStore.mirrorDiag);
             }
         });
-        Button bSelfTest = mkBtn("离线解析自检（9种格式）", UiKit.COIN_GOLD, 13);
+        Button bSelfTest = mkBtn("离线解析自检（11种格式）", UiKit.COIN_GOLD, 13);
         bSelfTest.setLayoutParams(btnLp());
         mirrorBox.addView(bSelfTest);
         bSelfTest.setOnClickListener(new View.OnClickListener() {
@@ -758,7 +810,7 @@ public class MainActivity extends Activity {
         });
         btnAiPushIdle.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
-                boolean on = !sp.getBoolean("ai_push_idle", true);
+                boolean on = !sp.getBoolean("ai_push_idle", false);
                 sp.edit().putBoolean("ai_push_idle", on).apply();
                 refreshAiPushBtns();
             }
@@ -830,6 +882,7 @@ public class MainActivity extends Activity {
         setTransport(sp.getString("transport", "ble"));
         sendServiceAction(BridgeService.ACTION_REFRESH_WEATHER, null, true);
         handleIncomingShare(getIntent());
+        handleOpenAiAlertIntent(getIntent());
     }
 
     @Override
@@ -837,6 +890,7 @@ public class MainActivity extends Activity {
         super.onNewIntent(intent);
         setIntent(intent);
         handleIncomingShare(intent);
+        handleOpenAiAlertIntent(intent);
         if (intent != null && intent.getBooleanExtra("open_plan", false)) {
             selectTab(0);
             if (sv0 != null) sv0.post(new Runnable() {
@@ -893,9 +947,27 @@ public class MainActivity extends Activity {
 
     private void refreshAiPushBtns() {
         boolean pw = sp.getBoolean("ai_push_working", true);
-        boolean pi = sp.getBoolean("ai_push_idle", true);
+        boolean pi = sp.getBoolean("ai_push_idle", false);
         if (btnAiPushWorking != null) recolorButton(btnAiPushWorking, "开工推送：" + (pw ? "开" : "关"), pw ? UiKit.GREEN : UiKit.GLASS);
         if (btnAiPushIdle != null) recolorButton(btnAiPushIdle, "无任务推送：" + (pi ? "开" : "关"), pi ? UiKit.GREEN : UiKit.GLASS);
+    }
+
+    private void handleOpenAiAlertIntent(Intent in) {
+        if (in == null || !in.getBooleanExtra("open_ai_alert", false)) return;
+        try { in.removeExtra("open_ai_alert"); } catch (Throwable ignored) {}
+        selectTab(0);
+        aiAlertDismissedSeq = 0L;
+        try { sp.edit().putLong("ai_alert_dismiss_seq", -1L).apply(); } catch (Throwable ignored) {}
+        updateAiAlertCard();
+        if (aiAlertCard != null) {
+            aiAlertCard.post(new Runnable() {
+                @Override public void run() {
+                    try {
+                        aiAlertCard.requestRectangleOnScreen(new android.graphics.Rect(0, 0, aiAlertCard.getWidth(), aiAlertCard.getHeight()), true);
+                    } catch (Throwable ignored) {}
+                }
+            });
+        }
     }
 
     private void testMusicCmd(int cmd) {
@@ -1055,7 +1127,7 @@ public class MainActivity extends Activity {
                 it2.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
                 startActivity(it2);
             }
-            if (!NavStore.mirrorAmapEnabled) setMirrorAmap(true);
+            enableMirrorForAmapLaunch();
             toast((routePreview ? "已在高德预览路线到「" : "已拉起高德导航到「") + nm + "」并开启副屏同步");
         } catch (Throwable e) {
             toast("拉起高德失败：请确认手机已安装高德地图（" + e.getClass().getSimpleName() + "）");
@@ -1411,11 +1483,12 @@ public class MainActivity extends Activity {
     }
 
     private void openNotifAccessDetailSettings() {
-        android.content.ComponentName cn = new android.content.ComponentName(this, NavNotificationListener.class);
+        // 实测本机 ROM 对 NOTIFICATION_LISTENER_DETAIL_SETTINGS 静默吞掉不弹页；优先直接打开通用通知使用权列表页
         try {
-            Intent detail = new Intent("android.settings.NOTIFICATION_LISTENER_DETAIL_SETTINGS");
-            detail.putExtra("android.provider.extra.NOTIFICATION_LISTENER_COMPONENT_NAME", cn);
-            startActivity(detail);
+            Intent list = new Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS);
+            if (list.resolveActivity(getPackageManager()) == null) throw new RuntimeException("no resolve");
+            startActivity(list);
+            toast("请在列表找到「探路先锋导航与高德同步」，把开关关掉再打开一次");
             return;
         } catch (Throwable ignored) {}
         try {
@@ -1463,6 +1536,18 @@ public class MainActivity extends Activity {
         } else {
             toast("已开启高德App同步（监听已连接）：直接在高德地图里开始导航即可");
         }
+    }
+
+    /** 反推拉起高德/自检修复专用：静默开启镜像与重绑监听，绝不打开系统设置页把刚拉起的高德盖到后台 */
+    private void enableMirrorForAmapLaunch() {
+        NavStore.mirrorAmapEnabled = true;
+        try { sp.edit().putBoolean("mirror_amap", true).apply(); } catch (Throwable ignored) {}
+        refreshMirrorBtn();
+        if ("ble".equals(NavStore.transport)) ensureBluetoothOn();
+        sendServiceAction(BridgeService.ACTION_BEGIN_SESSION, NavStore.transport, true);
+        String flat = android.provider.Settings.Secure.getString(getContentResolver(), "enabled_notification_listeners");
+        boolean hasPerm = flat != null && flat.contains(getPackageName());
+        if (hasPerm) NavNotificationListener.rebindAndScan(this);
     }
 
     private void startNavAsync() {
@@ -1775,15 +1860,22 @@ public class MainActivity extends Activity {
         sb.append("【高德接口】\n").append(NavStore.lastAmapMsg).append("\n\n");
         sb.append("【手机 GPS】\n").append(NavStore.gpsText);
         statusText.setText(sb.toString());
+        refreshMirrorBtn();
         if (mirrorDiagText != null) {
             String flat2 = android.provider.Settings.Secure.getString(getContentResolver(), "enabled_notification_listeners");
             boolean permOk = flat2 != null && flat2.contains(getPackageName());
             StringBuilder md = new StringBuilder();
             md.append(permOk ? "① 通知使用权：已开启\n" : "① 通知使用权：未开启（请点下方按钮去授权）\n");
-            md.append(NavStore.listenerConnected ? "② 监听服务：已连接系统\n" : "② 监听服务：未绑定（点「一键修复同步」）\n");
+            md.append(NavNotificationListener.isServiceConnected() ? "② 监听服务：已连接系统\n" : "② 监听服务：未绑定（点「一键修复同步」）\n");
             md.append("③ 高德镜像开关：").append(NavStore.mirrorAmapEnabled ? "已开启" : "未开启").append('\n');
-            md.append("④ ").append(NavStore.mirrorDiag);
+            md.append("④ ").append(NavStore.mirrorDiag).append('\n');
+            md.append("⑤ 无障碍第二数据源：").append(AmapScreenReader.sInstance != null ? "已连接" : (AmapScreenReader.isEnabledInSettings(this) ? "已勾选待拉起" : "未开启（非必需，可辅助读屏）"));
             mirrorDiagText.setText(md.toString());
+        }
+        if (mirrorRawText != null) {
+            String full = buildMirrorRawReport();
+            String show = full.length() > 1800 ? (full.substring(0, 1800) + "\n…（完整原文请点下方「复制通知原文」或「分享通知原文」）") : full;
+            if (!show.contentEquals(mirrorRawText.getText())) mirrorRawText.setText(show);
         }
         if (marioDash != null) marioDash.invalidate();
     }
@@ -1791,42 +1883,49 @@ public class MainActivity extends Activity {
     /** 一键修复高德 App 同步：权限检查 → requestRebind + 活跃通知回扫 → 开启镜像会话 → 推送3D地图 */
     /** 一键修复高德 App 同步：未授权跳真设置页；已授权但掉绑则重绑并延时核验，失败明确引导关开开关（绝不谎报已修复） */
     private void repairMirrorSync() {
+        if (repairVerifyTask != null) uiHandler.removeCallbacks(repairVerifyTask);
         String flat = android.provider.Settings.Secure.getString(getContentResolver(), "enabled_notification_listeners");
         boolean permOk = flat != null && flat.contains(getPackageName());
         if (!permOk) {
-            NavStore.mirrorDiag = "通知使用权未开启：请在系统页面勾选「探路先锋导航与高德同步」";
+            NavStore.mirrorDiag = "通知使用权未开启：请在列表页勾选「探路先锋导航与高德同步」";
             refreshStatus();
-            toast("第一步：请勾选「探路先锋导航与高德同步」的通知使用权");
+            toast("第一步：请在通知使用权列表勾选「探路先锋导航与高德同步」");
             openNotifAccessDetailSettings();
             return;
         }
         NavNotificationListener.rebindAndScan(this);
         BridgeService.ensureServiceAwake(this);
         if (!NavStore.mirrorAmapEnabled) {
-            setMirrorAmap(true);
+            enableMirrorForAmapLaunch();
         } else {
             sendServiceAction(BridgeService.ACTION_BEGIN_SESSION, NavStore.transport, true);
         }
+        refreshStatus();
         toast("已获通知使用权，正在重绑监听服务并核验…");
-        uiHandler.postDelayed(new Runnable() {
+        repairVerifyTask = new Runnable() {
             @Override public void run() {
-                boolean conn = NavNotificationListener.rebindAndScan(MainActivity.this);
-                if (conn || NavStore.listenerConnected) {
+                repairVerifyTask = null;
+                boolean conn = NavNotificationListener.isServiceConnected();
+                if (!conn) NavNotificationListener.rebindAndScan(MainActivity.this);
+                conn = NavNotificationListener.isServiceConnected();
+                if (conn) {
                     NavStore.amapNotifPresent = NavNotificationListener.pollAmapNotifPresent();
                     sendServiceAction(BridgeService.ACTION_PUSH_MAP_NOW, null, true);
                     refreshStatus();
                     toast("监听服务已绑定！现在在高德里开始导航即可同步副屏");
                     return;
                 }
-                NavStore.mirrorDiag = "已授权但监听服务未绑定：需在开关页把本应用关掉再打开一次";
+                NavStore.mirrorDiag = "已授权但监听服务未绑定：需在通知使用权列表把本应用关掉再打开一次";
                 refreshStatus();
-                new AlertDialog.Builder(MainActivity.this)
+                if (repairDialog != null && repairDialog.isShowing()) repairDialog.dismiss();
+                repairDialog = new AlertDialog.Builder(MainActivity.this)
                         .setTitle("监听服务掉绑：请关开一次开关")
-                        .setMessage("系统里「通知使用权」已经是勾选状态，但国产系统挂起了监听服务，requestRebind 无法强制拉起。\n\n"
-                                + "请在打开的页面找到「探路先锋导航与高德同步」：\n"
-                                + "① 把开关关掉（弹确认框点允许/确定）\n"
+                        .setMessage("系统里「通知使用权」已勾选，但国产系统挂起了监听服务，requestRebind 无法强制拉起。\n\n"
+                                + "点「去开关页关开」后会打开系统通知使用权列表，请找到：\n"
+                                + "「探路先锋导航与高德同步」（注意：不是无障碍）\n"
+                                + "① 把它的开关关掉（确认框点允许/确定）\n"
                                 + "② 再重新打开一次\n"
-                                + "完成后回来点「读取当前高德通知」即可。")
+                                + "完成后返回 APP，自检面板②会变成「已连接系统」。")
                         .setPositiveButton("去开关页关开", new android.content.DialogInterface.OnClickListener() {
                             @Override public void onClick(android.content.DialogInterface d, int which) {
                                 openNotifAccessDetailSettings();
@@ -1835,7 +1934,30 @@ public class MainActivity extends Activity {
                         .setNegativeButton("知道了", null)
                         .show();
             }
-        }, 1400L);
+        };
+        uiHandler.postDelayed(repairVerifyTask, 1800L);
+    }
+
+    private String buildMirrorRawReport() {
+        StringBuilder sb = new StringBuilder();
+        sb.append("【探路先锋·高德通知原文】\n");
+        String flat = android.provider.Settings.Secure.getString(getContentResolver(), "enabled_notification_listeners");
+        boolean permOk = flat != null && flat.contains(getPackageName());
+        sb.append("通知使用权:").append(permOk ? "已开启" : "未开启")
+          .append(" 监听服务:").append(NavNotificationListener.isServiceConnected() ? "已绑定" : "未绑定").append('\n');
+        if (NavStore.mirrorRawMeta.length() > 0) sb.append("最近抓取：").append(NavStore.mirrorRawMeta).append("\n");
+        java.util.List<String> hist = NavStore.snapshotMirrorRawHist();
+        if (hist.isEmpty()) {
+            sb.append("\n（尚未抓到地图通知原文。请在手机系统设置里允许高德地图发送通知，并在高德保持导航中，再点「读取当前高德通知」。）\n");
+        } else {
+            sb.append("\n--- 最近 ").append(hist.size()).append(" 条地图通知原文 ---\n");
+            for (int i = hist.size() - 1; i >= 0; i--) sb.append(hist.get(i)).append("\n\n");
+        }
+        String accRaw = AmapScreenReader.lastRawSnippet;
+        if (accRaw != null && accRaw.length() > 0) {
+            sb.append("--- 无障碍读屏最近原文（截取） ---\n").append(accRaw).append('\n');
+        }
+        return sb.toString();
     }
 
     private void openBoardHttp(final String path, final String okMsg) {
@@ -1967,25 +2089,31 @@ public class MainActivity extends Activity {
         if (aiAlertCard == null) return;
         int st = BridgeService.aiAlertState;
         long seq = BridgeService.aiAlertCardSeq;
-        long now = System.currentTimeMillis();
-        boolean show = (st == 1 || st == 3) && seq > 0L && seq != aiAlertDismissedSeq;
-        if (show && st == 3 && now - seq > 90_000L) show = false;
+        boolean spDone = (BridgeService.aiAlertSeq > 0L
+                && sp.getLong("ai_alert_dismiss_seq", -1L) == BridgeService.aiAlertSeq
+                && sp.getInt("ai_alert_dismiss_st", -1) == st);
+        boolean show = (st == 1 || st == 3) && seq > 0L && seq != aiAlertDismissedSeq && !spDone;
         if (!show) { aiAlertCard.setVisibility(View.GONE); return; }
         if (aiAlertBuiltSeq != seq) {
             aiAlertBuiltSeq = seq;
             if (st == 1) {
                 aiAlertCard.setBackground(UiKit.shapeStroke(Color.rgb(255, 244, 222), Color.rgb(240, 126, 6), dp(14), 3));
                 aiAlertTitle.setTextColor(Color.rgb(196, 82, 0));
-                aiAlertTitle.setText("● AI 任务需要你来确认");
+                aiAlertTitle.setText("● AI 待你确认 · 请在手机上处理");
             } else {
                 aiAlertCard.setBackground(UiKit.shapeStroke(Color.rgb(228, 249, 235), Color.rgb(26, 176, 86), dp(14), 3));
                 aiAlertTitle.setTextColor(Color.rgb(16, 128, 58));
-                aiAlertTitle.setText("● AI 任务已完成");
+                aiAlertTitle.setText("● AI 任务已完成 · 结果如下");
             }
         }
-        String nm = BridgeService.aiAlertName.length() > 0 ? BridgeService.aiAlertName : "当前任务";
+        String nm = (BridgeService.aiAlertDetail != null && BridgeService.aiAlertDetail.length() > 0)
+                ? BridgeService.aiAlertDetail
+                : (BridgeService.aiAlertName.length() > 0 ? BridgeService.aiAlertName : "当前任务");
         String md = BridgeService.aiAlertModel.length() > 0 ? BridgeService.aiAlertModel : "WorkBuddy";
-        aiAlertBody.setText(nm + "\n模型：" + md + "    进度：" + BridgeService.aiAlertPct + "%");
+        String txt = nm + "\n模型：" + md + "    进度：" + BridgeService.aiAlertPct + "%"
+                + (st == 1 ? "\n点「复制内容」复制全文，点「标记已办」在手机完成提醒处理（电脑权限弹窗需在电脑前确认）。"
+                           : "\n点「复制内容」复制结果，点「标记已办」在手机完成处理。");
+        if (!txt.contentEquals(aiAlertBody.getText())) aiAlertBody.setText(txt);
         aiAlertCard.setVisibility(View.VISIBLE);
     }
 
@@ -2560,9 +2688,9 @@ public class MainActivity extends Activity {
             @Override public void onClick(View v) {
                 try {
                     startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
-                    toast("请在无障碍列表找到「马里奥无障碍读屏」并打开，返回后 1.5s 节流读高德控件");
+                    toast("请在无障碍列表找到「探路先锋无障碍读屏」并打开，返回后 1.5s 节流读高德控件");
                 } catch (Throwable t) {
-                    toast("请手动进入系统设置 → 无障碍，开启「马里奥无障碍读屏」");
+                    toast("请手动进入系统设置 → 无障碍，开启「探路先锋无障碍读屏」");
                 }
             }
         });

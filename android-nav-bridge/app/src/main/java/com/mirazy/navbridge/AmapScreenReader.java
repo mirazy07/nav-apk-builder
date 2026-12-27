@@ -25,7 +25,7 @@ public class AmapScreenReader extends AccessibilityService {
     public static volatile long lastReadTs = 0L;
     public static volatile int readCount = 0;
     public static volatile int parseHits = 0;
-    public static volatile String screenDiag = "无障碍服务未连接（在系统设置开启「马里奥无障碍读屏」后自动运行）";
+    public static volatile String screenDiag = "无障碍服务未连接（在系统设置开启「探路先锋无障碍读屏」后自动运行）";
     public static volatile String lastRawSnippet = "";
 
     private long lastAtMs = 0L;

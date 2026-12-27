@@ -3,7 +3,7 @@ package com.mirazy.navbridge;
 /** 跨服务共享的最新状态（内存 volatile） */
 public class NavStore {
     public static volatile String aiAlertDiag = "尚未拉取";
-    public static final String APP_VER = "3.15"; // 仅供内部日志识别，界面不展示版本号
+    public static final String APP_VER = "3.16"; // 仅供内部日志识别，界面不展示版本号
     public static volatile String notifMediaTitle = "";
     public static volatile String notifMediaArtist = "";
     public static volatile long notifMediaTs = 0L;
@@ -45,6 +45,20 @@ public class NavStore {
     public static volatile boolean amapNotifPresent = false;
     public static volatile String mirrorDiag = "尚未抓取到地图导航通知";
     public static volatile String mirrorRaw = "";
+    public static volatile String mirrorRawMeta = "";
+    public static final java.util.ArrayDeque<String> mirrorRawHist = new java.util.ArrayDeque<String>();
+    public static synchronized void recordMirrorRaw(String appName, String fullText, boolean ok, String verdict) {
+        String t = fullText == null ? "" : fullText;
+        if (t.length() > 800) t = t.substring(0, 800);
+        mirrorRaw = t;
+        String ts = new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.CHINA).format(new java.util.Date());
+        mirrorRawMeta = ts + " · " + appName + " · " + verdict;
+        mirrorRawHist.addLast("[" + ts + " " + appName + " " + (ok ? "已解析" : "未解析") + "] " + verdict + "\n" + t);
+        while (mirrorRawHist.size() > 5) mirrorRawHist.removeFirst();
+    }
+    public static synchronized java.util.List<String> snapshotMirrorRawHist() {
+        return new java.util.ArrayList<String>(mirrorRawHist);
+    }
     public static volatile int mirrorParseCount = 0;
     public static volatile String mapPreviewMsg = "尚未推送多边形地图预览";
 
