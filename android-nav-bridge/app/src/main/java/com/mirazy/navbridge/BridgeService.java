@@ -1251,7 +1251,7 @@ public class BridgeService extends Service {
                     for (int k = 0; k < nOpt; k++) {
                         String lb = arr[k] != null ? arr[k].trim() : "";
                         if (lb.length() == 0) continue;
-                        if (lb.length() > 10) lb = lb.substring(0, 10);
+                        if (lb.length() > 24) lb = lb.substring(0, 24);
                         Intent oi = new Intent(ctx, BridgeService.class);
                         oi.setAction(ACTION_AI_PICK);
                         oi.putExtra("idx", k);

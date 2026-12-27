@@ -79,6 +79,7 @@ public class MainActivity extends Activity {
     private TextView aiAlertTitle, aiAlertBody;
     private LinearLayout aiOptRow;
     private String aiOptBuiltKey = "";
+    private long aiAutoFocusSeq = -1L;
     private TextView aiDiagTv;
     private ImageView appMusicCoverIv = null;
     private TextView appMusicTitleTv = null, appMusicLyricTv = null;
@@ -2198,10 +2199,16 @@ public class MainActivity extends Activity {
         String pmsg = BridgeService.aiAlertPickPmsg != null ? BridgeService.aiAlertPickPmsg : "";
         String txt;
         if (st == 1 && opts.length() > 0) {
+            StringBuilder optLines = new StringBuilder();
+            String[] arr0 = opts.split("\\|");
+            for (int k = 0; k < arr0.length && k < 6; k++) {
+                String lb = arr0[k] != null ? arr0[k].trim() : "";
+                if (lb.length() > 0) optLines.append("\n").append(k + 1).append(". ").append(lb);
+            }
             txt = nm + "\n模型：" + md
-                    + "\n可选：" + opts.replace('|', ' ')
+                    + "\n与电脑弹窗一致的选项：" + optLines.toString()
                     + (pmsg.length() > 0 ? "\n回执：" + pmsg : "")
-                    + "\n点下方选项按钮将直接替你点击电脑弹窗对应项。";
+                    + "\n点下方对应按钮即可在手机上替你确认电脑弹窗。";
         } else {
             txt = nm + "\n模型：" + md + "    进度：" + BridgeService.aiAlertPct + "%"
                     + (st == 1 ? "\n点「复制内容」复制全文，点「标记已办」在手机完成提醒处理（电脑权限弹窗需在电脑前确认）。"
@@ -2214,26 +2221,37 @@ public class MainActivity extends Activity {
             aiOptRow.removeAllViews();
             if (st == 1 && opts.length() > 0) {
                 String[] arr = opts.split("\\|");
-                LinearLayout curRow = null;
                 for (int k = 0; k < arr.length && k < 6; k++) {
                     final int pickIdx = k;
                     final String lab = arr[k] != null ? arr[k].trim() : "";
                     if (lab.length() == 0) continue;
-                    if (k % 2 == 0) {
-                        curRow = new LinearLayout(MainActivity.this);
-                        curRow.setOrientation(LinearLayout.HORIZONTAL);
-                        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                        rlp.topMargin = dp(5);
-                        aiOptRow.addView(curRow, rlp);
-                    }
-                    Button ob = mkBtn(lab.length() > 12 ? lab.substring(0, 12) : lab, UiKit.ACCENT, 13);
+                    LinearLayout row = new LinearLayout(MainActivity.this);
+                    row.setGravity(Gravity.CENTER_VERTICAL);
+                    LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    rlp.topMargin = dp(5);
+                    aiOptRow.addView(row, rlp);
+                    // 单行完整显示真实姓名/完整选项，绝不按 12 字截断，与电脑端选项一一对应
+                    Button ob = mkBtn((k + 1) + ". " + (lab.length() > 48 ? lab.substring(0, 48) : lab), UiKit.ACCENT, 13);
+                    ob.setAllCaps(false);
                     ob.setOnClickListener(new View.OnClickListener() {
                         @Override public void onClick(View v) {
                             BridgeService.sendAiPickStatic(MainActivity.this, pickIdx, BridgeService.aiAlertOptSig, lab);
                             toast("已提交选择：" + lab);
                         }
                     });
-                    if (curRow != null) curRow.addView(ob, weightLp());
+                    row.addView(ob, weightLp());
+                }
+                // 新的待确认弹窗出现时，自动把 APP 带到确认卡，方便在手机上直接点选
+                if (aiAutoFocusSeq != seq) {
+                    aiAutoFocusSeq = seq;
+                    selectTab(1);
+                    aiAlertCard.post(new Runnable() {
+                        @Override public void run() {
+                            try { aiAlertCard.requestRectangleOnScreen(
+                                    new android.graphics.Rect(0, 0, aiAlertCard.getWidth(), aiAlertCard.getHeight()), true);
+                            } catch (Throwable ignored) {}
+                        }
+                    });
                 }
             }
         }
