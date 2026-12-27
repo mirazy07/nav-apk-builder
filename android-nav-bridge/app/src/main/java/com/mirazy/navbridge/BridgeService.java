@@ -1170,6 +1170,17 @@ public class BridgeService extends Service {
         }
     }
 
+    private static String numberedOpts(String raw) {
+        if (raw == null || raw.length() == 0) return "";
+        StringBuilder sb = new StringBuilder();
+        String[] arr = raw.split("\\|");
+        for (int k = 0; k < arr.length && k < 6; k++) {
+            String lb = arr[k] != null ? arr[k].trim() : "";
+            if (lb.length() > 0) sb.append("\n").append(k + 1).append(". ").append(lb);
+        }
+        return sb.toString();
+    }
+
     private static String postAiTaskNotificationStatic(Context ctx, int st, int pct, String nm, String md) {
         String title = (st == 1) ? "AI 待你确认 · 点击查看并处理" : "AI 任务已完成 · 查看结果";
         String shortNm = (nm != null && nm.length() > 0) ? nm : "当前任务";
@@ -1177,7 +1188,8 @@ public class BridgeService extends Service {
         String mds = (md != null && md.length() > 0) ? md : "WorkBuddy";
         int color = (st == 1) ? 0xFFFF8A00 : 0xFF22C55E;
         String optTail = (st == 1 && aiAlertOpts != null && aiAlertOpts.length() > 0)
-                ? "\n\n可选：" + aiAlertOpts.replace('|', ' ') + "\n· 点下方选项按钮直接替你点击电脑弹窗对应项"
+                ? "\n\n与电脑弹窗一致的选项：" + numberedOpts(aiAlertOpts)
+                + "\n· 点下方选项按钮直接替你点击电脑弹窗对应项"
                 + (aiAlertPickPmsg != null && aiAlertPickPmsg.length() > 0 ? "\n回执：" + aiAlertPickPmsg : "")
                 : (st == 1 ? "\n· 点下方「标记已办」在手机完成提醒处理；电脑权限弹窗需在电脑前确认"
                            : "\n· 可点「标记已办」或进 APP「复制内容」在手机完成处理");

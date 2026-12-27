@@ -2583,6 +2583,139 @@ public class MainActivity extends Activity {
         return b;
     }
 
+    // ================= 地图收藏点（可编辑名字/坐标/删除/反推高德导航） =================
+    private static final String PREF_MAP_FAVS = "map_favs_v2";
+
+    private org.json.JSONArray loadMapFavs() {
+        try { return new org.json.JSONArray(sp.getString(PREF_MAP_FAVS, "[]")); }
+        catch (Throwable t) { return new org.json.JSONArray(); }
+    }
+
+    private void saveMapFavs(org.json.JSONArray arr) {
+        try { sp.edit().putString(PREF_MAP_FAVS, arr.toString()).apply(); }
+        catch (Throwable t) { toast("保存收藏点失败：" + t.getMessage()); }
+    }
+
+    private void buildMapFavCard() {
+        final LinearLayout body = UiKit.card(this, root0, "地图收藏点（可编辑名字 / 导航 / 删除）", 0);
+        final EditText nameIn = UiKit.input(this, "收藏点名称（如：公司地库）", "");
+        body.addView(nameIn);
+        final EditText coordIn = UiKit.input(this, "可选高德坐标 纬度,经度（不填用当前 GPS）", "");
+        body.addView(coordIn);
+        LinearLayout addRow = new LinearLayout(this);
+        Button bAddGps = mkBtn("＋收藏当前位置", UiKit.ACCENT, 13);
+        Button bAddCoord = mkBtn("＋按坐标添加", UiKit.GLASS, 13);
+        addRow.addView(bAddGps, weightLp());
+        addRow.addView(bAddCoord, weightLp());
+        body.addView(addRow, rowLp());
+        final LinearLayout listBox = new LinearLayout(this);
+        listBox.setOrientation(LinearLayout.VERTICAL);
+        body.addView(listBox);
+
+        final Runnable render = new Runnable() {
+            @Override public void run() {
+                listBox.removeAllViews();
+                final org.json.JSONArray arr = loadMapFavs();
+                if (arr.length() == 0) {
+                    TextView empty = new TextView(MainActivity.this);
+                    empty.setText("暂无收藏点：填好名称后点「＋收藏当前位置」，或输入高德坐标添加。");
+                    empty.setTextSize(13);
+                    empty.setTextColor(UiKit.TEXT_MID);
+                    empty.setPadding(0, dp(6), 0, dp(4));
+                    listBox.addView(empty, rowLp());
+                    return;
+                }
+                for (int i = 0; i < arr.length(); i++) {
+                    final int idx = i;
+                    org.json.JSONObject o;
+                    try { o = arr.getJSONObject(i); } catch (Throwable t) { continue; }
+                    final String nm = o.optString("name", "收藏点" + (i + 1));
+                    final double lat = o.optDouble("lat", 0), lon = o.optDouble("lon", 0);
+                    TextView tv = new TextView(MainActivity.this);
+                    tv.setText((i + 1) + ". " + nm + "  ("
+                            + String.format(java.util.Locale.US, "%.5f,%.5f", lat, lon) + ")");
+                    tv.setTextSize(13);
+                    tv.setTextColor(UiKit.TEXT_HI);
+                    tv.setPadding(0, dp(8), 0, dp(2));
+                    listBox.addView(tv, rowLp());
+                    LinearLayout row = new LinearLayout(MainActivity.this);
+                    Button bGo = mkBtn("导航", UiKit.GREEN, 12);
+                    Button bRen = mkBtn("改名", UiKit.GLASS, 12);
+                    Button bDel = mkBtn("删除", UiKit.GLASS, 12);
+                    row.addView(bGo, weightLp()); row.addView(bRen, weightLp()); row.addView(bDel, weightLp());
+                    listBox.addView(row, rowLp());
+                    bGo.setOnClickListener(new View.OnClickListener() {
+                        @Override public void onClick(View v) {
+                            launchAmapWithTarget(false, lat, lon, nm);
+                            toast("已反推到手机高德导航：" + nm);
+                        }
+                    });
+                    bRen.setOnClickListener(new View.OnClickListener() {
+                        @Override public void onClick(View v) {
+                            final EditText ed = new EditText(MainActivity.this);
+                            ed.setText(nm);
+                            ed.setSingleLine(true);
+                            new AlertDialog.Builder(MainActivity.this)
+                                    .setTitle("修改收藏点名称")
+                                    .setView(ed)
+                                    .setPositiveButton("保存", new android.content.DialogInterface.OnClickListener() {
+                                        @Override public void onClick(android.content.DialogInterface d, int which) {
+                                            String s = ed.getText().toString().trim();
+                                            if (s.length() == 0) { toast("名称不能为空"); return; }
+                                            try { arr.getJSONObject(idx).put("name", s); saveMapFavs(arr); render.run(); toast("已改名：" + s); }
+                                            catch (Throwable t) { toast("改名失败"); }
+                                        }
+                                    })
+                                    .setNegativeButton("取消", null)
+                                    .show();
+                        }
+                    });
+                    bDel.setOnClickListener(new View.OnClickListener() {
+                        @Override public void onClick(View v) {
+                            try { arr.remove(idx); saveMapFavs(arr); render.run(); toast("已删除：" + nm); }
+                            catch (Throwable t) { toast("删除失败"); }
+                        }
+                    });
+                }
+            }
+        };
+        bAddGps.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                String nm = nameIn.getText().toString().trim();
+                if (nm.length() == 0) { toast("请先填收藏点名称"); return; }
+                if (!(NavStore.hasGps && NavStore.lat != 0.0)) { toast("尚无 GPS 定位，请改用「按坐标添加」"); return; }
+                double[] g = ChinaCoord.wgsToGcj(NavStore.lon, NavStore.lat);
+                org.json.JSONArray arr = loadMapFavs();
+                try {
+                    org.json.JSONObject o = new org.json.JSONObject();
+                    o.put("name", nm).put("lat", g[1]).put("lon", g[0]);
+                    arr.put(o); saveMapFavs(arr); nameIn.setText(""); coordIn.setText(""); render.run();
+                    toast("已收藏当前位置：" + nm);
+                } catch (Throwable t) { toast("收藏失败"); }
+            }
+        });
+        bAddCoord.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                String nm = nameIn.getText().toString().trim();
+                if (nm.length() == 0) { toast("请先填收藏点名称"); return; }
+                String cs = coordIn.getText().toString().trim().replace("，", ",");
+                String[] p = cs.split("[, ]+");
+                if (p.length < 2) { toast("请输入高德坐标：纬度,经度"); return; }
+                try {
+                    double a = Double.parseDouble(p[0].trim()), b = Double.parseDouble(p[1].trim());
+                    if (a < -90 || a > 90 || b < -180 || b > 180) { toast("坐标超出范围"); return; }
+                    org.json.JSONArray arr = loadMapFavs();
+                    org.json.JSONObject o = new org.json.JSONObject();
+                    o.put("name", nm).put("lat", a).put("lon", b);
+                    arr.put(o); saveMapFavs(arr); nameIn.setText(""); coordIn.setText(""); render.run();
+                    toast("已按坐标收藏：" + nm);
+                } catch (Throwable t) { toast("坐标格式不对：纬度,经度"); }
+            }
+        });
+        render.run();
+        repositionCard(body, root0, 2);
+    }
+
     private void repositionCard(LinearLayout body, LinearLayout root, int idx) {
         try {
             View outer = (View) body.getParent();
@@ -2729,6 +2862,7 @@ public class MainActivity extends Activity {
             }
         });
         repositionCard(cCand, root0, 1);
+        buildMapFavCard(); // 地图收藏点（可编辑名字/坐标/删除/反推高德导航）
 
         // ---------- 2. 收音机与 MP3 播客（Tab1 副屏道具，插到页首） ----------
         LinearLayout cRad = UiKit.card(this, root1, "收音机与 MP3 播客（副屏本机拉流外放）", 2);
