@@ -972,6 +972,17 @@ public class BridgeService extends Service {
             android.content.SharedPreferences sp = app.getSharedPreferences("navbridge", Context.MODE_PRIVATE);
             long nowMs = System.currentTimeMillis();
 
+            // 电脑端确认后副屏已回到进行中(2)/空闲(0)：立刻撤掉常驻「待确认」通知并重置重提醒节流
+            if (prevSt == 1 && (st == 2 || st == 0)) {
+                try {
+                    android.app.NotificationManager nmc = (android.app.NotificationManager) app.getSystemService(Context.NOTIFICATION_SERVICE);
+                    if (nmc != null) nmc.cancel(4101);
+                } catch (Throwable ignored) {}
+                aiAlertLastNotifKey = "";
+                aiAlertLastNotifMs = 0L;
+                aiAlertCardSeq = System.currentTimeMillis();
+            }
+
             if (st != 1 && st != 3) {
                 boolean notified = false;
                 if (st == 2) {
@@ -1046,6 +1057,33 @@ public class BridgeService extends Service {
                     .putInt("ai_alert_dismiss_st", aiAlertState).apply();
         } catch (Throwable ignored) {}
         NavStore.aiAlertDiag = nowHms() + " 已在手机上完成提醒处理 st=" + aiAlertState;
+        // 用户已确认：立刻把副屏 AI 状态推回「进行中(2)」，APP 2s 内轮询同步回原状态
+        final String bipRaw;
+        try {
+            bipRaw = ctx.getSharedPreferences("navbridge", Context.MODE_PRIVATE)
+                    .getString("board_ip", "192.168.88.181").replace("http://", "").replace("https://", "").trim();
+        } catch (Throwable t) { bipRaw = "192.168.88.181"; }
+        final String bhost = (bipRaw != null && bipRaw.length() > 0) ? bipRaw : "192.168.88.181";
+        final int pct = (aiAlertPct > 0 && aiAlertPct < 100) ? aiAlertPct : 50;
+        final String nm = aiAlertName != null ? aiAlertName : "";
+        final String md = aiAlertModel != null ? aiAlertModel : "";
+        new Thread(new Runnable() {
+            @Override public void run() {
+                HttpURLConnection cc = null;
+                try {
+                    String q = "http://" + bhost + ":8080/aitask?state=2&pct=" + pct
+                            + "&name=" + java.net.URLEncoder.encode(nm, "UTF-8")
+                            + "&model=" + java.net.URLEncoder.encode(md, "UTF-8");
+                    cc = (HttpURLConnection) new URL(q).openConnection(Proxy.NO_PROXY);
+                    cc.setConnectTimeout(1800);
+                    cc.setReadTimeout(1800);
+                    cc.setUseCaches(false);
+                    cc.getResponseCode();
+                    NavStore.aiAlertDiag = nowHms() + " 已确认并同步副屏回到进行中";
+                } catch (Throwable ignored) {
+                } finally { if (cc != null) cc.disconnect(); }
+            }
+        }, "ai-confirm-sync").start();
     }
 
     /** 下拉通知左侧大图标：统一使用全彩马里奥桌面图标（圆角方形原图），杜绝状态/通知左侧不是马里奥。 */
