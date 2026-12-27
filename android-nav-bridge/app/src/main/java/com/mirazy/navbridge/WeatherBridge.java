@@ -19,6 +19,7 @@ import java.util.Date;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.zip.GZIPInputStream;
 
 /**
  * 天气引擎：默认 Open-Meteo 免费免 Key（温/湿/风/气压/体感/高低温/未来5小时/15~60分钟降水/AQI），
@@ -246,22 +247,38 @@ public class WeatherBridge {
         return d;
     }
 
+    // 和风天气 v1（2026 新接口：经度→纬度改为 纬度/纬度路径，X-QW-Api-Key 认证，官方已弃用 v7）
+    private static JSONObject qwGetV1(String host, String path, String key) throws Exception {
+        byte[] raw = httpGet("https://" + host + path, key);
+        String txt = new String(raw, StandardCharsets.UTF_8).trim();
+        if (txt.length() == 0 || txt.charAt(0) != '{') return null;
+        JSONObject j = new JSONObject(txt);
+        return j.has("error") ? null : j;
+    }
+
     private static void mergeQWeather(WeatherData d, String host, String key, double lat, double lon) throws Exception {
-        String loc = String.format(Locale.US, "%.2f,%.2f", lon, lat); // 和风坐标：经度在前，两位小数
-        JSONObject nowR = qwGet(host, "/v7/weather/now?location=" + loc, key);
-        JSONObject n = nowR != null ? nowR.optJSONObject("now") : null;
-        if (n != null) {
-            double t = n.optDouble("temp", d.tempC10 / 10.0);
+        String loc = String.format(Locale.US, "%.2f/%.2f", lat, lon); // v1 路径：纬度在前、经度在后，两位小数
+        JSONObject nowR = qwGetV1(host, "/weather/v1/current/" + loc + "?lang=zh&localTime=true", key);
+        if (nowR != null) {
+            JSONObject cond = nowR.optJSONObject("condition");
+            JSONObject temp = nowR.optJSONObject("temperature");
+            JSONObject feel = nowR.optJSONObject("feelsLike");
+            JSONObject wind = nowR.optJSONObject("wind");
+            JSONObject pres = nowR.optJSONObject("pressure");
+            double t = temp != null ? temp.optDouble("value", d.tempC10 / 10.0) : d.tempC10 / 10.0;
             d.tempC10 = (int) Math.round(t * 10);
-            d.feelsC10 = (int) Math.round(n.optDouble("feelsLike", t) * 10);
-            d.humidity = clamp(n.optInt("humidity", d.humidity), 0, 100);
-            double wsp = n.optDouble("windSpeed", 0); // km/h
-            d.windMs10 = (int) Math.round(wsp * 10 / 3.6);
-            String sc = n.optString("windScale", "");
-            try { d.windLevel = Integer.parseInt(sc.replace("级", "").trim()); } catch (Throwable ignored) { d.windLevel = beaufort(d.windMs10 / 10.0); }
-            d.windDirDeg = qwDirDeg(n.optString("windDir", ""));
-            d.pressureHpa = (int) n.optDouble("pressure", d.pressureHpa);
-            String txt = n.optString("text", d.cond);
+            if (feel != null) d.feelsC10 = (int) Math.round(feel.optDouble("value", t) * 10);
+            d.humidity = clamp((int) Math.round(nowR.optDouble("humidity", d.humidity / 100.0) * 100), 0, 100);
+            if (wind != null) {
+                JSONObject spd = wind.optJSONObject("speed");
+                double wsp = spd != null ? spd.optDouble("value", 0) : 0; // v1 单位 m/s
+                d.windMs10 = (int) Math.round(wsp * 10);
+                d.windLevel = clamp(wind.optInt("scale", beaufort(wsp)), 0, 18);
+                JSONObject dir = wind.optJSONObject("direction");
+                d.windDirDeg = dir != null ? dir.optInt("degree", d.windDirDeg) : d.windDirDeg;
+            }
+            if (pres != null) d.pressureHpa = (int) Math.round(pres.optDouble("value", d.pressureHpa));
+            String txt = cond != null ? cond.optString("text", "") : "";
             if (txt.length() > 0) {
                 d.cond = txt;
                 d.icon = qwTextIcon(txt, d.icon == 1);
@@ -269,47 +286,68 @@ public class WeatherBridge {
             d.source = "和风天气";
         }
         try {
-            JSONObject h24 = qwGet(host, "/v7/weather/24h?location=" + loc, key);
-            JSONArray hs = h24 != null ? h24.optJSONArray("hourly") : null;
+            JSONObject h24 = qwGetV1(host, "/weather/v1/hourly/" + loc + "?lang=zh&localTime=true", key);
+            JSONArray hs = h24 != null ? h24.optJSONArray("hours") : null;
             if (hs != null && hs.length() > 0) {
                 for (int k = 0; k < 5 && k < hs.length(); k++) {
                     JSONObject h = hs.getJSONObject(k);
-                    String fx = h.optString("fxTime", "");
+                    String fx = h.optString("forecastTime", "");
                     int hh = fx.length() >= 13 ? Integer.parseInt(fx.substring(11, 13)) : d.hHour[k];
                     d.hHour[k] = hh;
-                    d.hTempC10[k] = (int) Math.round(h.optDouble("temp", d.tempC10 / 10.0) * 10);
-                    double pr = h.optDouble("pop", -1); // QWeather 24h pop 概率字段（部分接口提供）
-                    d.hProb[k] = pr >= 0 ? clamp((int) Math.round(pr), 0, 100) : (h.optDouble("precip", 0) > 0 ? 80 : d.hProb[k]);
-                    d.hIcon[k] = qwTextIcon(h.optString("text", ""), hh < 7 || hh >= 19);
+                    JSONObject tp = h.optJSONObject("temperature");
+                    d.hTempC10[k] = (int) Math.round((tp != null ? tp.optDouble("value", d.tempC10 / 10.0) : d.tempC10 / 10.0) * 10);
+                    JSONObject pr = h.optJSONObject("precipitation");
+                    double prob = pr != null ? pr.optDouble("probability", -1) : -1;
+                    d.hProb[k] = prob >= 0 ? clamp((int) Math.round(prob), 0, 100) : d.hProb[k];
+                    JSONObject cd = h.optJSONObject("condition");
+                    d.hIcon[k] = qwTextIcon(cd != null ? cd.optString("text", "") : "", hh < 7 || hh >= 19);
                 }
             }
         } catch (Throwable ignored) {}
         try {
-            JSONObject air = qwGet(host, "/v7/air/now?location=" + loc, key);
-            JSONObject an = air != null ? air.optJSONObject("now") : null;
-            if (an != null) {
-                d.aqi = clamp(an.optInt("aqi", d.aqi), 0, 500);
-                d.pm25 = (int) Math.round(an.optDouble("pm2p5", d.pm25));
-                d.pm10 = (int) Math.round(an.optDouble("pm10", d.pm10));
+            JSONObject air = qwGetV1(host, "/airquality/v1/current/" + loc + "?lang=zh", key);
+            JSONArray idx = air != null ? air.optJSONArray("indexes") : null;
+            if (idx != null) {
+                JSONObject pick = null;
+                for (int i = 0; i < idx.length(); i++) {
+                    JSONObject o = idx.optJSONObject(i);
+                    if (o != null && ("cn-mee".equals(o.optString("code")) || "qaqi".equals(o.optString("code")))) { pick = o; break; }
+                }
+                if (pick == null && idx.length() > 0) pick = idx.optJSONObject(0);
+                if (pick != null) {
+                    d.aqi = clamp(pick.optInt("aqi", d.aqi), 0, 500);
+                    JSONArray pols = air.optJSONArray("pollutants");
+                    if (pols != null) for (int i = 0; i < pols.length(); i++) {
+                        JSONObject po = pols.optJSONObject(i);
+                        if (po == null) continue;
+                        String pc = po.optString("code");
+                        JSONObject cc = po.optJSONObject("concentration");
+                        if (cc == null) continue;
+                        if ("pm2p5".equals(pc)) d.pm25 = (int) Math.round(cc.optDouble("value", d.pm25));
+                        else if ("pm10".equals(pc)) d.pm10 = (int) Math.round(cc.optDouble("value", d.pm10));
+                    }
+                }
             }
         } catch (Throwable ignored) {}
         try {
-            JSONObject wr = qwGet(host, "/v7/warning/now?location=" + loc, key);
-            JSONArray warns = wr != null ? wr.optJSONArray("warning") : null;
+            JSONObject wr = qwGetV1(host, "/weatheralert/v1/current/" + loc + "?lang=zh&localTime=true", key);
+            JSONArray warns = wr != null ? wr.optJSONArray("alerts") : null;
             if (warns != null && warns.length() > 0) {
-                JSONObject w0 = warns.getJSONObject(0);
-                String title = w0.optString("title", "气象预警");
-                String lvl = w0.optString("level", "");
-                String scol = w0.optString("severityColor", "");
-                int al = 1;
-                if (lvl.contains("红") || "red".equalsIgnoreCase(scol)) al = 4;
-                else if (lvl.contains("橙") || "orange".equalsIgnoreCase(scol)) al = 3;
-                else if (lvl.contains("黄") || "yellow".equalsIgnoreCase(scol)) al = 2;
-                d.alertLvl = al;
-                d.alertTitle = title.length() > 20 ? title.substring(0, 20) : title;
-                String wtext = w0.optString("text", "");
-                if (wtext.length() > 55) wtext = wtext.substring(0, 55) + "…";
-                d.alertText = wtext + "（和风官方预警）";
+                JSONObject w0 = warns.optJSONObject(0);
+                if (w0 != null) {
+                    String title = w0.optString("title", "气象预警");
+                    String sev = w0.optString("severity", "");
+                    String scol = w0.optString("severityColor", "");
+                    int al = 1;
+                    if (sev.contains("红") || sev.contains("严重") || "red".equalsIgnoreCase(scol)) al = 4;
+                    else if (sev.contains("橙") || sev.contains("重度") || "orange".equalsIgnoreCase(scol)) al = 3;
+                    else if (sev.contains("黄") || sev.contains("中度") || "yellow".equalsIgnoreCase(scol)) al = 2;
+                    d.alertLvl = al;
+                    d.alertTitle = title.length() > 20 ? title.substring(0, 20) : title;
+                    String wtext = w0.optString("text", w0.optString("description", ""));
+                    if (wtext.length() > 55) wtext = wtext.substring(0, 55) + "…";
+                    d.alertText = wtext + "（和风官方预警）";
+                }
             }
         } catch (Throwable ignored) {}
     }
@@ -498,8 +536,13 @@ public class WeatherBridge {
             c.setConnectTimeout(connMs);
             c.setReadTimeout(readMs);
             c.setRequestProperty("User-Agent", "NavBridgeAndroid/3.10 (weather reverse geocoding)");
-            if (qwKey != null) c.setRequestProperty("X-QW-Api-Key", qwKey);
+            if (qwKey != null) {
+                c.setRequestProperty("X-QW-Api-Key", qwKey);
+                c.setRequestProperty("Accept-Encoding", "gzip");
+            }
             InputStream in = c.getInputStream();
+            String ce = c.getContentEncoding();
+            if (ce != null && ce.toLowerCase(Locale.US).contains("gzip")) in = new GZIPInputStream(in);
             ByteArrayOutputStream bos = new ByteArrayOutputStream();
             byte[] buf = new byte[4096];
             int r;

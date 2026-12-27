@@ -34,6 +34,9 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.SeekBar;
+import android.widget.Spinner;
+import android.widget.ArrayAdapter;
+import android.widget.AdapterView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -77,6 +80,9 @@ public class MainActivity extends Activity {
     private LinearLayout aiOptRow;
     private String aiOptBuiltKey = "";
     private TextView aiDiagTv;
+    private ImageView appMusicCoverIv = null;
+    private TextView appMusicTitleTv = null, appMusicLyricTv = null;
+    private String appMusicLastKey = "";
     private long aiAlertDismissedSeq = 0L;
     private long aiAlertBuiltSeq = -1L;
     private ScrollView sv0, sv1, sv2;
@@ -889,10 +895,37 @@ public class MainActivity extends Activity {
 
         NavStore.callShowEnabled = sp.getBoolean("call_show", true);
         buildStopWatchExtras();
+
+        // ======= 简洁模式：主入口全部展开，次要/重复入口收进标题下拉 =======
+        setCardTitle(c1, "连接副屏 · 蓝牙 / WiFi"); makeDropdown(c1, true);
+        setCardTitle(cDash, "金币仪表 · 实时状态"); makeDropdown(cDash, true);
+        setCardTitle(c3, "一键导航与高德同步"); makeDropdown(c3, true);
+        setCardTitle(c2, "高德 Web 服务 Key（选填）"); makeDropdown(c2, true);
+        setCardTitle(cW, "天气与空气质量 · 和风 API（选填）"); makeDropdown(cW, true);
+        setCardTitle(cMu, "音乐遥控 · 副屏只显示不放歌"); makeDropdown(cMu, true);
+        setCardTitle(cSt, "实时运行状态"); makeDropdown(cSt, true);
+        setCardTitle(cDev, "开发者选项 · 诊断与调试"); makeDropdown(cDev, true);
+        setCardTitle(cAiMon, "AI 提醒 · 高级设置（默认无需操作）"); makeDropdown(cAiMon, true);
+        LinearLayout cCfg = findCardBody(root1, "副屏显示与地图设置");
+        if (cCfg != null) {
+            setCardTitle(cCfg, "副屏显示与地图设置（风格 / 视角 / 走过的路线 / 图层）");
+            makeDropdown(cCfg, true);
+            repositionCard(cCfg, root0, 3); // 移到第一页「闯关导航」，下拉内可见全部 3 组开关
+        }
+        LinearLayout cRad = findCardBody(root1, "收音机与 MP3 播客");
+        if (cRad != null) { setCardTitle(cRad, "收音机与 MP3 播客（副屏本机外放）"); makeDropdown(cRad, false); }
+        LinearLayout cBadge = findCardBody(root1, "电子徽章");
+        if (cBadge != null) { setCardTitle(cBadge, "电子徽章（下拉选槽位 / 背景 / 轮播）"); makeDropdown(cBadge, false); }
+        LinearLayout cCall = findCardBody(root1, "来电横幅提醒与骑行轨迹 GPX");
+        if (cCall != null) { setCardTitle(cCall, "来电横幅与骑行轨迹（少用）"); makeDropdown(cCall, true); }
+        LinearLayout cMap = findCardBody(root2, "高德 Android Key 与内嵌地图");
+        if (cMap != null) { setCardTitle(cMap, "高德 Android Key 与内嵌地图"); makeDropdown(cMap, true); }
+        buildAppMusicCard();
         // AI 提醒卡与自检卡固定置顶「副屏道具」首行（第一优先，通知点开第一时间可见）
         try {
             if (cAiMon != null) repositionCard(cAiMon, root1, 0);
             if (aiAlertCard != null && root1 != null) root1.addView(aiAlertCard, 0);
+            if (appMusicCardRef != null && root1 != null) repositionCard(appMusicCardRef, root1, 1);
             if (root1 != null) {
                 for (int i = 0; i < root1.getChildCount(); i++) {
                     View ch = root1.getChildAt(i);
@@ -905,6 +938,7 @@ public class MainActivity extends Activity {
         setTransport(sp.getString("transport", "ble"));
         sendServiceAction(BridgeService.ACTION_REFRESH_WEATHER, null, true);
         handleIncomingShare(getIntent());
+        handleQwImportIntent(getIntent());
         handleOpenAiAlertIntent(getIntent());
     }
 
@@ -1267,21 +1301,47 @@ public class MainActivity extends Activity {
     }
 
     private void requestPermissionsIfNeeded() {
+        // 权限一次开到最大：地图/GPS、蓝牙、通知、音乐封面、来电横幅，全部自动申请，不再让用户逐项点按钮
         if (Build.VERSION.SDK_INT >= 23) {
             java.util.List<String> need = new java.util.ArrayList<>();
-            if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
-                need.add(Manifest.permission.ACCESS_FINE_LOCATION);
-                need.add(Manifest.permission.ACCESS_COARSE_LOCATION);
+            String[] all = {
+                Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION,
+                Manifest.permission.READ_PHONE_STATE, Manifest.permission.READ_CALL_LOG, Manifest.permission.READ_CONTACTS
+            };
+            for (String p : all) {
+                try { if (checkSelfPermission(p) != PackageManager.PERMISSION_GRANTED) need.add(p); } catch (Throwable ignored) {}
+            }
+            if (Build.VERSION.SDK_INT >= 29) {
+                try { if (checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) != PackageManager.PERMISSION_GRANTED) need.add(Manifest.permission.ACCESS_BACKGROUND_LOCATION); } catch (Throwable ignored) {}
             }
             if (Build.VERSION.SDK_INT >= 31) {
-                if (checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) != PackageManager.PERMISSION_GRANTED) need.add(Manifest.permission.BLUETOOTH_SCAN);
-                if (checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) need.add(Manifest.permission.BLUETOOTH_CONNECT);
+                String[] b = {Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_ADVERTISE};
+                for (String q : b) {
+                    try { if (checkSelfPermission(q) != PackageManager.PERMISSION_GRANTED) need.add(q); } catch (Throwable ignored) {}
+                }
             }
-            if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                need.add(Manifest.permission.POST_NOTIFICATIONS);
+            if (Build.VERSION.SDK_INT >= 33) {
+                try { if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) need.add(Manifest.permission.POST_NOTIFICATIONS); } catch (Throwable ignored) {}
+                try { if (checkSelfPermission(Manifest.permission.READ_MEDIA_IMAGES) != PackageManager.PERMISSION_GRANTED) need.add(Manifest.permission.READ_MEDIA_IMAGES); } catch (Throwable ignored) {}
+            } else {
+                try { if (checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) need.add(Manifest.permission.READ_EXTERNAL_STORAGE); } catch (Throwable ignored) {}
             }
             if (need.size() > 0) requestPermissions(need.toArray(new String[0]), 42);
         }
+        // 通知使用权（音乐歌名/封面/歌词与高德镜像必需）与无障碍读屏：首次启动自动拉起系统授权页一次
+        try {
+            String flat = Settings.Secure.getString(getContentResolver(), "enabled_notification_listeners");
+            if (flat == null || !flat.contains(getPackageName())) {
+                if (!sp.getBoolean("nl_auto_prompted", false)) {
+                    sp.edit().putBoolean("nl_auto_prompted", true).apply();
+                    uiHandler.postDelayed(new Runnable() {
+                        @Override public void run() {
+                            try { startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)); } catch (Throwable ignored) {}
+                        }
+                    }, 2200L);
+                }
+            }
+        } catch (Throwable ignored) {}
     }
 
     private boolean ensureBluetoothOn() {
@@ -1901,6 +1961,7 @@ public class MainActivity extends Activity {
             if (!show.contentEquals(mirrorRawText.getText())) mirrorRawText.setText(show);
         }
         if (marioDash != null) marioDash.invalidate();
+        refreshAppMusicCard();
     }
 
     /** 一键修复高德 App 同步：权限检查 → requestRebind + 活跃通知回扫 → 开启镜像会话 → 推送3D地图 */
@@ -2608,11 +2669,17 @@ public class MainActivity extends Activity {
             @Override public void onClick(View v) { launchAmapInternal(false); }
         });
 
+        LinearLayout moreNav = new LinearLayout(this);
+        moreNav.setOrientation(LinearLayout.VERTICAL);
+        cCand.addView(moreNav, rowLp());
+        final Button bMoreNav = mkBtn("更多导航模式（SDK GPS / 模拟 / 巡航 / 高德预览） ▸", UiKit.GLASS, 13);
+        bMoreNav.setLayoutParams(btnLp());
+        cCand.addView(bMoreNav, rowLp());
         LinearLayout sdkNavRow = new LinearLayout(this);
         Button bSdkGps = swBtn(sdkNavRow, "SDK GPS 导航", UiKit.GLASS, 1);
         Button bSdkEmu = swBtn(sdkNavRow, "模拟导航", UiKit.GLASS, 1);
         Button bSdkStop = swBtn(sdkNavRow, "停止 SDK", UiKit.GLASS, 1);
-        cCand.addView(sdkNavRow, rowLp());
+        moreNav.addView(sdkNavRow, rowLp());
         bSdkGps.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { startSdkNavFromCandidates(false); }
         });
@@ -2630,18 +2697,37 @@ public class MainActivity extends Activity {
         LinearLayout cruiseRow = new LinearLayout(this);
         btnCruiseToggle = swBtn(cruiseRow, "开启智能巡航", UiKit.GLASS, 1);
         Button bOpenRouteBoard = swBtn(cruiseRow, "高德路线预览", UiKit.GLASS, 1);
-        cCand.addView(cruiseRow, rowLp());
+        moreNav.addView(cruiseRow, rowLp());
         btnCruiseToggle.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { toggleSdkCruise(); }
         });
         bOpenRouteBoard.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { launchAmapInternal(true); }
         });
-        sdkEngineText = swInfo(cCand, "", UiKit.TEXT_HI);
+        sdkEngineText = swInfo(moreNav, "", UiKit.TEXT_HI);
+        moreNav.setVisibility(View.GONE);
+        bMoreNav.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                boolean open = moreNav.getVisibility() == View.VISIBLE;
+                moreNav.setVisibility(open ? View.GONE : View.VISIBLE);
+                bMoreNav.setText(open ? "更多导航模式（SDK GPS / 模拟 / 巡航 / 高德预览） ▸"
+                                      : "收起更多导航模式 ▾");
+            }
+        });
         repositionCard(cCand, root0, 1);
 
         // ---------- 2. 收音机与 MP3 播客（Tab1 副屏道具，插到页首） ----------
         LinearLayout cRad = UiKit.card(this, root1, "收音机与 MP3 播客（副屏本机拉流外放）", 2);
+        LinearLayout radQuick = new LinearLayout(this);
+        Button bRadPlay = swBtn(radQuick, "打开并播放", UiKit.GREEN, 1);
+        Button bRadStop = swBtn(radQuick, "停止并回桌面", UiKit.GLASS, 1);
+        bRadPlay.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { doBoardGet("/radio?cmd=play", "已打开收音机并开始播放"); }
+        });
+        bRadStop.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { doBoardGet("/radio?cmd=close", "已停止电台并回桌面"); }
+        });
+        cRad.addView(radQuick, rowLp());
         cRad.addView(UiKit.hint(this, "音频由副屏本机 Wi-Fi 直连拉流并经 ES8311 喇叭外放，不走手机蓝牙转发。仅播放时外放，退出收音机页、暂停或语音唤醒立即停流让出音频通道。控制与推 RSS 需手机与副屏在同一 Wi-Fi。"));
         LinearLayout rRow1 = new LinearLayout(this);
         addRadioBtn(rRow1, "收音机页", "/radio?cmd=open", "副屏已打开收音机页");
@@ -2731,6 +2817,25 @@ public class MainActivity extends Activity {
             }
         });
         radioPodStatusText = swInfo(cRad, PodcastBridge.statusText, UiKit.TEXT_HI);
+        LinearLayout radMore = new LinearLayout(this);
+        radMore.setOrientation(LinearLayout.VERTICAL);
+        for (int i = cRad.getChildCount() - 1; i >= 2; i--) {
+            View mv = cRad.getChildAt(i);
+            cRad.removeViewAt(i);
+            radMore.addView(mv, 0);
+        }
+        cRad.addView(radMore, rowLp());
+        final Button bRadMore = mkBtn("选台 / RSS 播客 / MP3 直链 ▸", UiKit.GLASS, 13);
+        bRadMore.setLayoutParams(btnLp());
+        cRad.addView(bRadMore, 2);
+        radMore.setVisibility(View.GONE);
+        bRadMore.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                boolean open = radMore.getVisibility() == View.VISIBLE;
+                radMore.setVisibility(open ? View.GONE : View.VISIBLE);
+                bRadMore.setText(open ? "选台 / RSS 播客 / MP3 直链 ▸" : "收起选台与播客 ▾");
+            }
+        });
         repositionCard(cRad, root1, 1);
         buildBadgeCard();
 
@@ -2778,6 +2883,56 @@ public class MainActivity extends Activity {
         cMir.addView(pRow1, rowLp());
         cMir.addView(pRow2, rowLp());
         mirrorExtraText = swInfo(cMir, "", UiKit.TEXT_MID);
+        SettingWidgets.divider(cMir);
+        SettingWidgets.subhead(cMir, "快捷找点收藏夹（点一下直接搜索并算路线推副屏）");
+        LinearLayout favRow = new LinearLayout(this);
+        favRow.setOrientation(LinearLayout.VERTICAL);
+        cMir.addView(favRow);
+        final LinearLayout favBox = favRow;
+        final Runnable renderFavs = new Runnable() {
+            @Override public void run() {
+                favBox.removeAllViews();
+                String raw = sp.getString("poi_favs", "加油站,服务区,停车场,洗手间");
+                String[] arr = raw.split(",");
+                LinearLayout line = new LinearLayout(MainActivity.this);
+                for (int i = 0; i < Math.min(arr.length, 8); i++) {
+                    final String kw = arr[i].trim();
+                    if (kw.length() == 0) continue;
+                    Button b = mkBtn(kw, UiKit.GLASS, 12);
+                    b.setTextColor(UiKit.TEXT_HI);
+                    b.setOnClickListener(new View.OnClickListener() {
+                        @Override public void onClick(View v) {
+                            BridgeService.runPanelCommand(MainActivity.this, "POI|" + kw);
+                            toast("正在搜索附近「" + kw + "」并算路线推副屏…");
+                        }
+                    });
+                    line.addView(b, weightLp());
+                    if (line.getChildCount() == 2) { favBox.addView(line, rowLp()); line = new LinearLayout(MainActivity.this); }
+                }
+                if (line.getChildCount() > 0) favBox.addView(line, rowLp());
+            }
+        };
+        renderFavs.run();
+        LinearLayout favEditRow = new LinearLayout(this);
+        final EditText favInput = UiKit.input(this, "添加常用找点（如：充电桩、洗车、药店）", "");
+        favEditRow.addView(favInput, new LinearLayout.LayoutParams(0, dp(44), 1));
+        Button bAddFav = mkBtn("＋收藏", UiKit.ACCENT, 13);
+        LinearLayout.LayoutParams afp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44));
+        afp.leftMargin = dp(6);
+        bAddFav.setLayoutParams(afp);
+        favEditRow.addView(bAddFav);
+        cMir.addView(favEditRow, rowLp());
+        bAddFav.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                String kw = favInput.getText().toString().trim();
+                if (kw.length() == 0) { toast("请输入找点名称"); return; }
+                String raw = sp.getString("poi_favs", "加油站,服务区,停车场,洗手间");
+                if (!raw.contains(kw)) sp.edit().putString("poi_favs", raw + "," + kw).apply();
+                favInput.setText("");
+                renderFavs.run();
+                toast("已加入快捷找点收藏：" + kw);
+            }
+        });
         repositionCard(cMir, root0, 4); // 巡航/镜像/周边快捷找点固定在第一页「闯关导航」前段
 
         // ---------- 4. 来电提醒与骑行轨迹 GPX（Tab1） ----------
@@ -2922,6 +3077,129 @@ public class MainActivity extends Activity {
         cMap.addView(UiKit.hint(this, "提示：内嵌地图已移至「闯关导航」首页的「手机选路全览」卡内，选终点、看路线、选线、推送副屏无需再切页。"));
         repositionCard(cMap, root2, 2);
         if (destCard != null) repositionCard(destCard, root0, 2);
+    }
+
+    // ======= 简洁下拉壳：保留原卡片能力，把次要入口收进标题下拉，不删除任何功能 =======
+    private LinearLayout findCardBody(LinearLayout root, String part) {
+        if (root == null || part == null) return null;
+        for (int i = 0; i < root.getChildCount(); i++) {
+            View v = root.getChildAt(i);
+            if (v instanceof LinearLayout) {
+                LinearLayout outer = (LinearLayout) v;
+                if (outer.getChildCount() >= 2 && outer.getChildAt(0) instanceof LinearLayout) {
+                    StringBuilder hs = new StringBuilder();
+                    LinearLayout head = (LinearLayout) outer.getChildAt(0);
+                    for (int j = 0; j < head.getChildCount(); j++) {
+                        View c = head.getChildAt(j);
+                        if (c instanceof TextView) hs.append(((TextView) c).getText());
+                    }
+                    if (hs.toString().contains(part) && outer.getChildAt(1) instanceof LinearLayout) {
+                        return (LinearLayout) outer.getChildAt(1);
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    private void setCardTitle(LinearLayout body, String title) {
+        if (body == null || title == null) return;
+        View outer = (View) body.getParent();
+        if (!(outer instanceof LinearLayout)) return;
+        LinearLayout card = (LinearLayout) outer;
+        if (card.getChildCount() == 0) return;
+        View head = card.getChildAt(0);
+        for (int i = 0; i < ((LinearLayout) head).getChildCount(); i++) {
+            View c = ((LinearLayout) head).getChildAt(i);
+            if (c instanceof TextView && ((TextView) c).getText().toString().length() > 2) {
+                String old = ((TextView) c).getText().toString().replace(" ▾", "").replace(" ▸", "");
+                ((TextView) c).setText(old.equals(title) ? old : title);
+                return;
+            }
+        }
+    }
+
+    private void makeDropdown(LinearLayout body, boolean collapsed) {
+        if (body == null) return;
+        View outer = (View) body.getParent();
+        if (!(outer instanceof LinearLayout)) return;
+        final LinearLayout card = (LinearLayout) outer;
+        final View head = card.getChildCount() > 0 ? card.getChildAt(0) : null;
+        if (!(head instanceof LinearLayout)) return;
+        body.setVisibility(collapsed ? View.GONE : View.VISIBLE);
+        final TextView titleTv = new TextView(this);
+        titleTv.setTextSize(14.5f);
+        titleTv.setTypeface(UiKit.font(true));
+        titleTv.setTextColor(UiKit.TEXT_HI);
+        for (int i = 0; i < ((LinearLayout) head).getChildCount(); i++) {
+            View c = ((LinearLayout) head).getChildAt(i);
+            if (c instanceof TextView && ((TextView) c).getText().toString().length() > 2) {
+                titleTv.setText(((TextView) c).getText().toString().replace(" ▾", "").replace(" ▸", ""));
+                ((TextView) c).setVisibility(View.GONE);
+                break;
+            }
+        }
+        if (titleTv.getText().length() == 0) return;
+        ((LinearLayout) head).addView(titleTv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        titleTv.setText(titleTv.getText().toString() + (collapsed ? " ▸" : " ▾"));
+        head.setClickable(true);
+        head.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                boolean open = body.getVisibility() == View.VISIBLE;
+                body.setVisibility(open ? View.GONE : View.VISIBLE);
+                String t = titleTv.getText().toString().replace(" ▾", "").replace(" ▸", "");
+                titleTv.setText(t + (open ? " ▸" : " ▾"));
+            }
+        });
+    }
+
+    private LinearLayout appMusicCardRef = null;
+    private LinearLayout buildAppMusicCard() {
+        LinearLayout c = UiKit.card(this, root1, "正在播放 · 手机音乐（封面/歌名/作者/歌词）", 0);
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        appMusicCoverIv = new ImageView(this);
+        appMusicCoverIv.setLayoutParams(new LinearLayout.LayoutParams(dp(78), dp(78)));
+        appMusicCoverIv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        appMusicCoverIv.setBackground(UiKit.shapeStroke(UiKit.CREAM_LIGHT, UiKit.BORDER, dp(8), 2));
+        row.addView(appMusicCoverIv);
+        LinearLayout info = new LinearLayout(this);
+        info.setOrientation(LinearLayout.VERTICAL);
+        appMusicTitleTv = new TextView(this);
+        appMusicTitleTv.setTextSize(14.5f);
+        appMusicTitleTv.setTypeface(UiKit.font(true));
+        appMusicTitleTv.setTextColor(UiKit.TEXT_HI);
+        appMusicTitleTv.setText("未读到手机歌曲（开启通知使用权后自动同步）");
+        info.addView(appMusicTitleTv);
+        appMusicLyricTv = new TextView(this);
+        appMusicLyricTv.setTextSize(12.5f);
+        appMusicLyricTv.setTextColor(UiKit.TEXT_MID);
+        appMusicLyricTv.setLineSpacing(0, 1.25f);
+        info.addView(appMusicLyricTv);
+        row.addView(info, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        c.addView(row, rowLp());
+        appMusicCardRef = c;
+        return c;
+    }
+
+    private void refreshAppMusicCard() {
+        if (appMusicTitleTv == null) return;
+        String title = NavStore.musicTitle != null ? NavStore.musicTitle : "";
+        String artist = NavStore.musicArtist != null ? NavStore.musicArtist : "";
+        String lyric = NavStore.musicLyric != null ? NavStore.musicLyric : "";
+        String key = title + "|" + artist + "|" + lyric + "|" + (NavStore.musicPlaying ? "1" : "0")
+                + "|" + (NavStore.musicCover != null ? "c" : "n");
+        if (key.contentEquals(appMusicLastKey)) return;
+        appMusicLastKey = key;
+        appMusicTitleTv.setText(title.length() > 0
+                ? (NavStore.musicPlaying ? "♪ " : "‖ ") + title + (artist.length() > 0 ? "  ·  " + artist : "")
+                : "未读到手机歌曲（开启通知使用权后自动同步）");
+        appMusicLyricTv.setText(lyric.length() > 0 ? "歌词：" + lyric : MediaBridge.lastDiag);
+        if (NavStore.musicCover != null) {
+            try { appMusicCoverIv.setImageBitmap(NavStore.musicCover); } catch (Throwable ignored) {}
+        } else {
+            appMusicCoverIv.setImageDrawable(null);
+        }
     }
 
     private void addRadioBtn(LinearLayout row, String text, final String path, final String okMsg) {
@@ -3286,6 +3564,43 @@ public class MainActivity extends Activity {
         cBadge.addView(ivWrap, fullLp());
         cBadge.addView(UiKit.hint(this, "在圆形预览图上按住拖动即可微调主体位置；缩放、位置与背景色会烘进 320×320 图，与副屏 320×320 槽位 1:1 对应。"));
 
+        final Spinner spSlot = new Spinner(this);
+        spSlot.setAdapter(new ArrayAdapter<String>(this, android.R.layout.simple_spinner_dropdown_item,
+                new String[]{"槽位 1", "槽位 2", "槽位 3", "槽位 4", "槽位 5", "槽位 6"}));
+        spSlot.setSelection(badgeSlot - 1);
+        spSlot.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> p, View v, int pos, long id) {
+                badgeSlot = pos + 1;
+                refreshBadgeSlotBtns();
+                if (badgeUploadBtn != null) badgeUploadBtn.setText("上传到副屏 · 槽位 " + badgeSlot);
+            }
+            @Override public void onNothingSelected(AdapterView<?> p) {}
+        });
+        cBadge.addView(spSlot, rowLp());
+        final Spinner spBg = new Spinner(this);
+        spBg.setAdapter(new ArrayAdapter<String>(this, android.R.layout.simple_spinner_dropdown_item, BADGE_BG_NAMES));
+        for (int bi = 0; bi < BADGE_BG_NAMES.length; bi++) if (BADGE_BG_COLORS[bi] == badgeBgColor) spBg.setSelection(bi);
+        spBg.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> p, View v, int pos, long id) {
+                badgeBgColor = BADGE_BG_COLORS[pos];
+                refreshBadgeBgBtns();
+                renderBadgePreview();
+            }
+            @Override public void onNothingSelected(AdapterView<?> p) {}
+        });
+        cBadge.addView(spBg, rowLp());
+        final Spinner spSlide = new Spinner(this);
+        spSlide.setAdapter(new ArrayAdapter<String>(this, android.R.layout.simple_spinner_dropdown_item,
+                new String[]{"轮播：关", "轮播：开"}));
+        spSlide.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> p, View v, int pos, long id) {
+                boolean want = pos == 1;
+                if (want != badgeSlideOn) doBoardGet("/api/badge?op=slide", want ? "已打开徽章轮播" : "已关闭徽章轮播");
+            }
+            @Override public void onNothingSelected(AdapterView<?> p) {}
+        });
+        cBadge.addView(spSlide, rowLp());
+
         SettingWidgets.subhead(cBadge, "上传到指定槽位（* 表示副屏该槽已有图）");
         LinearLayout slotRow = new LinearLayout(this);
         for (int i = 0; i < 6; i++) {
@@ -3415,6 +3730,10 @@ public class MainActivity extends Activity {
         opRow1.addView(bSlide, weightLp());
         opRow1.addView(bDone, weightLp());
         cBadge.addView(opRow1, rowLp());
+        opRow1.setVisibility(View.GONE);
+        ((View) badgeSlotBtns[0].getParent()).setVisibility(View.GONE);
+        ((View) badgeBgBtns[0].getParent()).setVisibility(View.GONE);
+        ((View) badgeBgBtns[4].getParent()).setVisibility(View.GONE);
         bDone.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { doBoardGet("/api/badge?op=open&slot=" + badgeSlot, "徽章已上屏（滑动切换 / 轮播保持开启）"); refreshBadgeStatusSoon(); }
         });
@@ -3540,8 +3859,43 @@ public class MainActivity extends Activity {
     }
 
     @SuppressWarnings("deprecation")
+    // 和风 Host+Key 一键导入：navbridge://qweather?host=...&key=... 或分享「API Host / API Key」文本
+    private void handleQwImportIntent(Intent in) {
+        if (in == null) return;
+        String host = "", key = "";
+        android.net.Uri data = in.getData();
+        if (data != null && "navbridge".equalsIgnoreCase(data.getScheme())
+                && "qweather".equalsIgnoreCase(data.getHost())) {
+            host = data.getQueryParameter("host");
+            key = data.getQueryParameter("key");
+        } else if (Intent.ACTION_SEND.equals(in.getAction())) {
+            String txt = in.getStringExtra(Intent.EXTRA_TEXT);
+            if (txt != null && (txt.contains("QW_HOST") || txt.contains("API Host"))) {
+                java.util.regex.Matcher mh = java.util.regex.Pattern.compile("(?:QW_HOST|API Host)\s*[:=]\s*([A-Za-z0-9._-]+)").matcher(txt);
+                java.util.regex.Matcher mk = java.util.regex.Pattern.compile("(?:QW_KEY|API Key)\s*[:=]\s*([A-Za-z0-9]+)").matcher(txt);
+                if (mh.find()) host = mh.group(1);
+                if (mk.find()) key = mk.group(1);
+            }
+        }
+        if (host == null) host = "";
+        if (key == null) key = "";
+        host = host.trim(); key = key.trim();
+        if (host.length() == 0 || key.length() == 0) return;
+        sp.edit().putString("qw_host", host).putString("qw_key", key).apply();
+        if (qwHostInput != null) qwHostInput.setText(host);
+        if (qwKeyInput != null) qwKeyInput.setText(key);
+        toast("和风 Host+Key 已一键导入本机，正在拉取官方天气与预警…");
+        sendServiceAction(BridgeService.ACTION_REFRESH_WEATHER, null, true);
+        WeatherBridge.requestRefresh(MainActivity.this, true);
+    }
+
     private void handleIncomingShare(Intent in) {
         if (in == null || !Intent.ACTION_SEND.equals(in.getAction())) return;
+        String pre = in.getStringExtra(Intent.EXTRA_TEXT);
+        if (pre != null && (pre.contains("API Host :") || pre.contains("QW_HOST="))) {
+            handleQwImportIntent(in);
+            return;
+        }
         try {
             Object extra = in.getParcelableExtra(Intent.EXTRA_STREAM);
             if (extra instanceof android.net.Uri) {
