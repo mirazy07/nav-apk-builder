@@ -3871,8 +3871,8 @@ public class MainActivity extends Activity {
         } else if (Intent.ACTION_SEND.equals(in.getAction())) {
             String txt = in.getStringExtra(Intent.EXTRA_TEXT);
             if (txt != null && (txt.contains("QW_HOST") || txt.contains("API Host"))) {
-                java.util.regex.Matcher mh = java.util.regex.Pattern.compile("(?:QW_HOST|API Host)\s*[:=]\s*([A-Za-z0-9._-]+)").matcher(txt);
-                java.util.regex.Matcher mk = java.util.regex.Pattern.compile("(?:QW_KEY|API Key)\s*[:=]\s*([A-Za-z0-9]+)").matcher(txt);
+                java.util.regex.Matcher mh = java.util.regex.Pattern.compile("(?:QW_HOST|API Host)\\s*[:=]\\s*([A-Za-z0-9._-]+)").matcher(txt);
+                java.util.regex.Matcher mk = java.util.regex.Pattern.compile("(?:QW_KEY|API Key)\\s*[:=]\\s*([A-Za-z0-9]+)").matcher(txt);
                 if (mh.find()) host = mh.group(1);
                 if (mk.find()) key = mk.group(1);
             }
