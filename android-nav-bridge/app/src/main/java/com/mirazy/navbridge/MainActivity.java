@@ -214,8 +214,8 @@ public class MainActivity extends Activity {
 
         // 顶部超级马里奥场景头图（红帽横幅 + 右侧水管/问号砖/金币，绝不显示版本号）
         FrameLayout headerBox = new FrameLayout(this);
-        headerBox.setMinimumHeight(dp(156));
-        headerBox.setPadding(dp(16), dp(14), dp(16), dp(16));
+        headerBox.setMinimumHeight(dp(128));
+        headerBox.setPadding(dp(12), dp(10), dp(12), dp(10));
         LinearLayout.LayoutParams hblp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         hblp.leftMargin = dp(2); hblp.rightMargin = dp(4); hblp.bottomMargin = dp(4);
         headerBox.setLayoutParams(hblp);
@@ -276,9 +276,9 @@ public class MainActivity extends Activity {
 
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.VERTICAL);
-        FrameLayout.LayoutParams hlp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        hlp.rightMargin = dp(140);
-        hlp.leftMargin = dp(72);
+        FrameLayout.LayoutParams hlp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hlp.rightMargin = dp(10);
+        hlp.leftMargin = dp(76);
         headerBox.addView(header, hlp);
 
         // APP 内左上角：马里奥头像（桌面 ic_launcher 与状态栏通知 ic_stat_nav 同为马里奥）
@@ -289,9 +289,9 @@ public class MainActivity extends Activity {
             marioAv.setBackground(UiKit.shapeStroke(UiKit.COIN_GOLD, 0xFF5A1108, dp(14), 2));
             marioAv.setClipToOutline(true);
             marioAv.setPadding(dp(2), dp(2), dp(2), dp(2));
-            FrameLayout.LayoutParams malp = new FrameLayout.LayoutParams(dp(62), dp(62));
+            FrameLayout.LayoutParams malp = new FrameLayout.LayoutParams(dp(56), dp(56));
             malp.leftMargin = dp(0);
-            malp.topMargin = dp(8);
+            malp.topMargin = dp(12);
             marioAv.setLayoutParams(malp);
             headerBox.addView(marioAv);
         } catch (Throwable ignored) {}
@@ -305,7 +305,8 @@ public class MainActivity extends Activity {
 
         TextView title = new TextView(this);
         title.setText("探路先锋");
-        title.setTextSize(25);
+        title.setTextSize(22);
+        title.setSingleLine(true);
         title.setTypeface(UiKit.font(true));
         title.setTextColor(Color.WHITE);
         title.setShadowLayer(3, 2, 2, 0xFF5A1108);
@@ -313,22 +314,24 @@ public class MainActivity extends Activity {
 
         TextView sub = new TextView(this);
         sub.setText("高德同步 · 3D立体地图 · AI用量");
-        sub.setTextSize(11.5f);
+        sub.setTextSize(11);
+        sub.setSingleLine(true);
         sub.setTypeface(UiKit.font(false));
         sub.setTextColor(0xFFFFE8B3);
-        sub.setPadding(0, dp(4), 0, 0);
+        sub.setPadding(0, dp(2), 0, 0);
         attachDevTap(sub);
         header.addView(sub);
 
         wHeaderChip = new TextView(this);
         wHeaderChip.setText("  天气同步中…  ");
-        wHeaderChip.setTextSize(12);
+        wHeaderChip.setTextSize(11.5f);
+        wHeaderChip.setSingleLine(true);
         wHeaderChip.setTypeface(UiKit.font(true));
         wHeaderChip.setTextColor(UiKit.TEXT_HI);
         wHeaderChip.setBackground(UiKit.shapeStroke(UiKit.COIN_GOLD, UiKit.INK_BORDER, dp(8), 2));
         wHeaderChip.setPadding(dp(8), dp(4), dp(8), dp(4));
         LinearLayout.LayoutParams wclp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        wclp.topMargin = dp(8);
+        wclp.topMargin = dp(6);
         wclp.rightMargin = dp(4);
         header.addView(wHeaderChip, wclp);
         UiKit.enter(headerBox, 0);
