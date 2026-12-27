@@ -918,8 +918,8 @@ public class MainActivity extends Activity {
         if (cBadge != null) { setCardTitle(cBadge, "电子徽章（下拉选槽位 / 背景 / 轮播）"); makeDropdown(cBadge, false); }
         LinearLayout cCall = findCardBody(root1, "来电横幅提醒与骑行轨迹 GPX");
         if (cCall != null) { setCardTitle(cCall, "来电横幅与骑行轨迹（少用）"); makeDropdown(cCall, true); }
-        LinearLayout cMap = findCardBody(root2, "高德 Android Key 与内嵌地图");
-        if (cMap != null) { setCardTitle(cMap, "高德 Android Key 与内嵌地图"); makeDropdown(cMap, true); }
+        LinearLayout cMapCfg = findCardBody(root2, "高德 Android Key 与内嵌地图");
+        if (cMapCfg != null) { setCardTitle(cMapCfg, "高德 Android Key 与内嵌地图"); makeDropdown(cMapCfg, true); }
         buildAppMusicCard();
         // AI 提醒卡与自检卡固定置顶「副屏道具」首行（第一优先，通知点开第一时间可见）
         try {
