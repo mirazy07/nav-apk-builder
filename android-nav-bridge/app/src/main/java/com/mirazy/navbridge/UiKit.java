@@ -177,7 +177,7 @@ public final class UiKit {
         outer.setPadding(p, p, p + dp(ctx, 2), p + dp(ctx, 2));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(ctx, 13);
+        lp.topMargin = dp(ctx, 10);
         lp.leftMargin = dp(ctx, 2);
         lp.rightMargin = dp(ctx, 4);
         outer.setLayoutParams(lp);

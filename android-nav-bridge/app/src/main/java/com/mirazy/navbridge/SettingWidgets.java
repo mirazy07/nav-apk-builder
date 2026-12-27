@@ -62,7 +62,7 @@ public final class SettingWidgets {
         t.setTextSize(12);
         t.setTypeface(UiKit.font(true));
         t.setTextColor(UiKit.ICE);
-        t.setPadding(0, UiKit.dp(ctx, 12), 0, UiKit.dp(ctx, 3));
+        t.setPadding(0, UiKit.dp(ctx, 8), 0, UiKit.dp(ctx, 2));
         parent.addView(t);
     }
 
@@ -71,8 +71,8 @@ public final class SettingWidgets {
         View v = new View(ctx);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, UiKit.dp(ctx, 2));
-        lp.topMargin = UiKit.dp(ctx, 6);
-        lp.bottomMargin = UiKit.dp(ctx, 4);
+        lp.topMargin = UiKit.dp(ctx, 3);
+        lp.bottomMargin = UiKit.dp(ctx, 2);
         v.setLayoutParams(lp);
         v.setBackgroundColor(0xFFE5D2A8);
         parent.addView(v);

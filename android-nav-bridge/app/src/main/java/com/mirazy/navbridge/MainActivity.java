@@ -72,7 +72,7 @@ public class MainActivity extends Activity {
 
     private String mode = "car";
     private LinearLayout root0, root1, root2, cDev;
-    private LinearLayout aiAlertCard;
+    private LinearLayout aiAlertCard, cAiMon;
     private TextView aiAlertTitle, aiAlertBody;
     private TextView aiDiagTv;
     private long aiAlertDismissedSeq = 0L;
@@ -779,7 +779,7 @@ public class MainActivity extends Activity {
         cMu.addView(UiKit.hint(this, "音乐只从手机或车载蓝牙发声，副屏喇叭不外放歌曲（避免小喇叭音质差）。副屏只同步显示封面/歌名/歌手/歌词/进度并遥控：三个圆钮上一首/播放暂停/下一首，左右滑封面切歌，点封面播放暂停，点歌名/歌手反向拉起手机播放器；音量 +/- 与底部音量条直接调「手机媒体音量」，副屏弹出中央毛玻璃音量表盘。歌词来自媒体会话或通知栏歌词行（QQ音乐/网易云可在设置里开启「通知栏歌词」）。"));
 
         // AI 任务提醒自检（与 StopWatch 基座一致的 UiKit.card + mkBtn + weightLp，不自定义异色容器）
-        LinearLayout cAiMon = UiKit.card(this, root, "AI 任务提醒 · 状态自检", 7);
+        cAiMon = UiKit.card(this, root1, "AI 任务提醒 · 状态自检", 0);
         aiDiagTv = new TextView(this);
         aiDiagTv.setTextSize(12.5f);
         aiDiagTv.setTextColor(UiKit.TEXT_MID);
@@ -877,6 +877,11 @@ public class MainActivity extends Activity {
 
         NavStore.callShowEnabled = sp.getBoolean("call_show", true);
         buildStopWatchExtras();
+        // AI 提醒卡与自检卡固定置顶「副屏道具」首行（第一优先，通知点开第一时间可见）
+        try {
+            if (cAiMon != null) repositionCard(cAiMon, root1, 0);
+            if (aiAlertCard != null && root1 != null) root1.addView(aiAlertCard, 0);
+        } catch (Throwable ignored) {}
         selectTab(0);
         requestPermissionsIfNeeded();
         setTransport(sp.getString("transport", "ble"));
@@ -955,7 +960,7 @@ public class MainActivity extends Activity {
     private void handleOpenAiAlertIntent(Intent in) {
         if (in == null || !in.getBooleanExtra("open_ai_alert", false)) return;
         try { in.removeExtra("open_ai_alert"); } catch (Throwable ignored) {}
-        selectTab(0);
+        selectTab(1); // AI 提醒卡与自检卡在「副屏道具」首行，直达可见
         aiAlertDismissedSeq = 0L;
         try { sp.edit().putLong("ai_alert_dismiss_seq", -1L).apply(); } catch (Throwable ignored) {}
         updateAiAlertCard();

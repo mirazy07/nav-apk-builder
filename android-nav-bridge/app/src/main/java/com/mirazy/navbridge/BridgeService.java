@@ -871,8 +871,9 @@ public class BridgeService extends Service {
     private static boolean aiAlertOfflineNotified = false;
     private static String aiAlertLastWorkNotifTask = "";
     private static long aiAlertLastWorkNotifMs = 0L;
-    private static final String AI_ALERT_CH = "ai_task_alert_ch_v1";
-    private static final String AI_PROG_CH = "ai_task_progress_ch_v1";
+    // v2 渠道：强制重建系统通知渠道，绕开 vivo 对旧渠道的静默/折叠缓存，保证 AI 确认/完成第一时间弹横幅
+    private static final String AI_ALERT_CH = "ai_task_alert_ch_v2";
+    private static final String AI_PROG_CH = "ai_task_progress_ch_v2";
 
     private void startAiAlertLoop() { startAiAlertLoopStatic(this); }
 
@@ -887,7 +888,7 @@ public class BridgeService extends Service {
                 @Override public void run() {
                     try { pollAiTaskAlertStatic(); } catch (Throwable ignored) {}
                 }
-            }, 2, 3, TimeUnit.SECONDS);
+            }, 0, 2, TimeUnit.SECONDS);
         }
     }
 
@@ -1006,11 +1007,22 @@ public class BridgeService extends Service {
             if (first && st == 1) want = true;
             else if (stateJump) want = true;
             else if (seqNew && !key.equals(aiAlertLastNotifKey)) want = true;
+            // 待确认态持续未处理时每 20s 再提醒一次，避免系统折叠/静默导致漏掉
+            else if (st == 1 && (nowMs - aiAlertLastNotifMs > 20000L)) want = true;
             if (want && (nowMs - aiAlertLastNotifMs > 3500L)) {
                 aiAlertLastNotifKey = key;
                 aiAlertLastNotifMs = nowMs;
                 String res = postAiTaskNotificationStatic(app, st, pct, nm, md);
                 NavStore.aiAlertDiag = nowHms() + " 触发提醒:" + res + " · st=" + st;
+                if (!"已发出".equals(res)) {
+                    // 系统通知被挡时兜底拉起 APP，让页内醒目 AI 提醒卡第一时间可见
+                    try {
+                        Intent fu = new Intent(app, MainActivity.class);
+                        fu.putExtra("open_ai_alert", true);
+                        fu.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                        app.startActivity(fu);
+                    } catch (Throwable ignored) {}
+                }
             } else {
                 NavStore.aiAlertDiag = nowHms() + " 拉取OK st=" + st + " · " + notifStatusText(app);
             }
@@ -1093,17 +1105,22 @@ public class BridgeService extends Service {
             android.app.NotificationManager nmgr = (android.app.NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
             if (nmgr == null) return "NotificationManager为空";
             if (Build.VERSION.SDK_INT >= 24 && !nmgr.areNotificationsEnabled()) return "系统通知开关关闭";
+            boolean isAiCardNotif = (notifId == 4101 || notifId == 4102);
             if (Build.VERSION.SDK_INT >= 26) {
                 NotificationChannel ch = new NotificationChannel(chId, chName,
                         highPriority ? NotificationManager.IMPORTANCE_HIGH : NotificationManager.IMPORTANCE_DEFAULT);
                 ch.enableVibration(highPriority);
+                if (highPriority) {
+                    try { ch.setVibrationPattern(new long[]{0, 260, 180, 360}); } catch (Throwable ignored) {}
+                    try { ch.enableLights(true); ch.setLightColor(color); } catch (Throwable ignored) {}
+                    try { ch.setBypassDnd(true); } catch (Throwable ignored) {}
+                }
                 ch.setShowBadge(true);
                 ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
                 nmgr.createNotificationChannel(ch);
                 NotificationChannel got = nmgr.getNotificationChannel(chId);
                 if (got != null && got.getImportance() <= NotificationManager.IMPORTANCE_LOW) return "渠道被设为静默(请到通知设置调高)";
             }
-            boolean isAiCardNotif = (notifId == 4101 || notifId == 4102);
             Intent it = new Intent(ctx, MainActivity.class);
             if (isAiCardNotif) it.putExtra("open_ai_alert", true);
             it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
@@ -1122,6 +1139,11 @@ public class BridgeService extends Service {
               .setContentIntent(pi);
             if (Build.VERSION.SDK_INT < 26 && highPriority) nb.setDefaults(Notification.DEFAULT_SOUND | Notification.DEFAULT_VIBRATE);
             if (isAiCardNotif) {
+                // AI 确认/完成：最高优先，横幅/锁屏/响铃震动全开，第一时间落到手机
+                nb.setVisibility(Notification.VISIBILITY_PUBLIC);
+                nb.setCategory(Notification.CATEGORY_ALARM);
+                try { nb.setFullScreenIntent(pi, true); } catch (Throwable ignored) {}
+                if (notifId == 4101) nb.setOngoing(true);
                 Intent doneIt = new Intent(ctx, BridgeService.class);
                 doneIt.setAction(ACTION_AI_ALERT_DONE);
                 PendingIntent donePi = PendingIntent.getService(ctx, notifId + 1000, doneIt,
