@@ -54,13 +54,15 @@ public class WeatherBridge {
         }
         if (!locHasCjk(d.loc)) d.loc = "";
         if (lmkIsJunk(d.lmk, d.loc)) d.lmk = "";
-        // 只要 BLE 在线，每 30 秒都经 BLE 同步一份天气+位置：在外连手机热点时即使副屏局域网 IP 变了也能收到手机 GPS 位置
+        // 只要 BLE 在线，每 30 秒都经 BLE 同步一份天气+位置：在外连手机热点时即使副屏局域网 IP 变了也能收到手机 GPS 位置；
+        // BLE 实际未就绪时自动回退 WiFi 通道，避免传输模式选 BLE 后天气停在旧值
         BridgeService bs = BridgeService.activeInstance;
+        boolean bleSent = false;
         if (bs != null && now - lastBlePushMs > 30 * 1000L) {
             lastBlePushMs = now;
-            bs.sendWeatherBleOnly(d);
+            bleSent = bs.sendWeatherBleOnly(d);
         }
-        if (!transportBle && now - lastWifiPushMs > 30 * 1000L) {
+        if ((!transportBle || !bleSent) && now - lastWifiPushMs > 30 * 1000L) {
             lastWifiPushMs = now;
             if (bs != null) bs.sendWeatherWifiOnly(d);
         }

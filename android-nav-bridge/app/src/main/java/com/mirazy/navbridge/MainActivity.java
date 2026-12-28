@@ -3174,7 +3174,6 @@ public class MainActivity extends Activity {
         info.addView(appMusicLyricTv);
         row.addView(info, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         c.addView(row, rowLp());
-        LinearLayout c = UiKit.card(this, root, "音乐遥控 · 副屏只显示与遥控，喇叭不放歌", 6);
         Button bMusicPerm = mkBtn("开启音乐读取权限（通知使用权，听歌名封面必开）", UiKit.ACCENT, 14);
         bMusicPerm.setLayoutParams(btnLp());
         c.addView(bMusicPerm);
