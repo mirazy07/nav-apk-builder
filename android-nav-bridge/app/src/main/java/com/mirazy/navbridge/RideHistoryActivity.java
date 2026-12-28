@@ -62,15 +62,7 @@ public class RideHistoryActivity extends Activity {
         back.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { finish(); } });
         content.addView(back);
 
-        TextView title = new TextView(this);
-        title.setText("出行轨迹 · 行程记录");
-        title.setTextSize(21);
-        title.setTypeface(UiKit.font(true));
-        title.setTextColor(Color.WHITE);
-        title.setShadowLayer(3, 2, 2, 0xFF5A1108);
-        title.setPadding(dp(4), dp(10), 0, dp(4));
-        content.addView(title);
-
+        // v3.35 去掉白字标题（白色大字与蓝天背景颜色重合看不清，页内卡片已有标题）
         LinearLayout cTop = UiKit.card(this, content, "自动记录与状态", 0);
         final Button toggle = UiKit.button(this, RideRecorder.isEnabled() ? "自动记录真实导航与巡航：开" : "自动记录真实导航与巡航：关",
                 RideRecorder.isEnabled() ? UiKit.GREEN : UiKit.GLASS, 14);
@@ -136,7 +128,7 @@ public class RideHistoryActivity extends Activity {
                 TextView cnt = new TextView(RideHistoryActivity.this);
                 cnt.setText("共 " + all.size() + " 条记录" + (all.size() > 100 ? "，显示最近 100 条" : ""));
                 cnt.setTextSize(12.5f);
-                cnt.setTextColor(UiKit.TEXT_MID);
+                cnt.setTextColor(UiKit.TEXT_HI);
                 cnt.setPadding(0, dp(4), 0, dp(2));
                 items.addView(cnt);
                 for (int i = 0; i < all.size() && i < 100; i++) {

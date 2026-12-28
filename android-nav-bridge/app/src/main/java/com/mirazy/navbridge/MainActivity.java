@@ -49,6 +49,9 @@ import java.net.NetworkInterface;
 import java.net.Proxy;
 import java.net.URL;
 import java.net.URLEncoder;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.ByteArrayOutputStream;
@@ -106,7 +109,7 @@ public class MainActivity extends Activity {
     private AmapShare.Route shareRoute = null;
     private volatile boolean busy = false;
 
-    // 电子徽章（StopWatch 风格 6 槽位）：APP 端选图、Zoom、背景色、拖动位置烘进 240x240 JPEG 再上传
+    // 电子徽章（8 槽位）：APP 端选图、Zoom、背景色、拖动位置烘进 320x320 JPEG 再上传；槽位 1~8 直接列出并显示已上传缩略图
     private static final int REQ_BADGE_IMG = 7201;
     private Bitmap badgeSrcBitmap = null;
     private Bitmap badgeCanvasBmp = null;
@@ -115,9 +118,12 @@ public class MainActivity extends Activity {
     private TextView badgeZoomLbl = null, badgeInfo = null, badgeUploadBtn = null;
     private TextView badgeFileName = null;
     private Bitmap badgeRoundBmp = null;
-    private final Button[] badgeSlotBtns = new Button[6];
+    private final ImageView[] badgeThumbIvs = new ImageView[8];
+    private final TextView[] badgeSlotLbls = new TextView[8];
+    private final Bitmap[] badgeThumbBmps = new Bitmap[8];
+    private Button badgeSlideBtn = null;
     private final Button[] badgeBgBtns = new Button[8];
-    private int badgeSlot = 1;       // 1..6
+    private int badgeSlot = 1;       // 1..8
     private int badgeZoomPct = 100;  // 50..220
     private float badgePanX = 0f, badgePanY = 0f;
     private int badgeBgColor = Color.rgb(16, 20, 28);
@@ -131,6 +137,8 @@ public class MainActivity extends Activity {
     private EditText extraDestInput, sdkKeyInput, rssInput, mp3UrlInput;
     private LinearLayout extraPoiBox, candListBox, rideListBox, mapOverviewBox, destCard;
     private TextView candSummaryText, sdkEngineText, mirrorExtraText, radioPodStatusText, callRideStatusText, mapHintText;
+    private EditText radioSearchInput = null;
+    private LinearLayout radioSearchBox = null;
     private Button btnCandModeCar, btnCandModeBike, btnCandModeWalk, btnCallToggle, btnRideToggle, btnCruiseToggle;
     private String extraCandMode = "car";
     private boolean hasSelDest = false;
@@ -882,7 +890,7 @@ public class MainActivity extends Activity {
         LinearLayout cRad = findCardBody(root1, "收音机与 MP3 播客");
         if (cRad != null) { setCardTitle(cRad, "收音机与 MP3 播客（副屏本机外放）"); makeDropdown(cRad, true); }
         LinearLayout cBadge = findCardBody(root1, "电子徽章");
-        if (cBadge != null) { setCardTitle(cBadge, "电子徽章（下拉选槽位 / 背景 / 轮播）"); makeDropdown(cBadge, true); }
+        if (cBadge != null) { setCardTitle(cBadge, "电子徽章（1~8 槽位缩略图 / 背景 / 轮播）"); makeDropdown(cBadge, true); }
         LinearLayout cCall = findCardBody(root1, "来电横幅提醒与骑行轨迹 GPX");
         if (cCall != null) { setCardTitle(cCall, "来电横幅与骑行轨迹（少用）"); makeDropdown(cCall, true); }
         LinearLayout cMapCfg = findCardBody(root2, "高德 Android Key 与内嵌地图");
@@ -2750,7 +2758,7 @@ public class MainActivity extends Activity {
                         return;
                     }
                 }
-                promptFavoriteSave(selDestName, "", selDestLonGcj, selDestLatGcj, false);
+                promptFavoriteSave(selDestName, "", selDestLatGcj, selDestLonGcj, false); // v3.35 修正经纬度传参顺序（原 lon/lat 互换导致“名称或坐标无效”）
             }
         });
         refreshFavList();
@@ -3043,27 +3051,92 @@ public class MainActivity extends Activity {
         LinearLayout cRad = UiKit.card(this, root1, "收音机与 MP3 播客（副屏本机拉流外放）", 2);
         LinearLayout radQuick = new LinearLayout(this);
         Button bRadPlay = swBtn(radQuick, "打开并播放", UiKit.GREEN, 1);
-        Button bRadStop = swBtn(radQuick, "停止并回桌面", UiKit.GLASS, 1);
+        Button bRadStop = swBtn(radQuick, "关闭收音机", UiKit.GLASS, 1);
         bRadPlay.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { sendRadioAction("/radio?cmd=play", "已打开收音机并开始播放"); }
         });
         bRadStop.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { sendRadioAction("/radio?cmd=close", "已停止电台并回桌面"); }
+            @Override public void onClick(View v) { sendRadioAction("/radio?cmd=close", "已关闭收音机并停止播放"); }
         });
         cRad.addView(radQuick, rowLp());
-        cRad.addView(UiKit.hint(this, "音频由副屏本机 Wi-Fi 直连拉流并经 ES8311 喇叭外放，不走手机蓝牙转发。仅播放时外放，退出收音机页、暂停或语音唤醒立即停流让出音频通道。控制与推 RSS 需手机与副屏在同一 Wi-Fi。"));
+        cRad.addView(UiKit.hint(this, "音频由副屏本机 Wi-Fi 直连拉流并经 ES8311 喇叭外放，不走手机蓝牙转发。仅播放时外放：暂停只停声保留收音机页；「关闭收音机」= 停止播放并回桌面；语音唤醒也会立即停流让出音频通道。控制优先走蓝牙（无需同一 Wi-Fi），RSS/搜索播放需手机与副屏在同一 Wi-Fi。"));
         LinearLayout rRow1 = new LinearLayout(this);
         addRadioBtn(rRow1, "收音机页", "/radio?cmd=open", "副屏已打开收音机页");
         addRadioBtn(rRow1, "播放", "/radio?cmd=play", "已发送播放");
         addRadioBtn(rRow1, "暂停", "/radio?cmd=pause", "已暂停收音机");
-        addRadioBtn(rRow1, "退出停音", "/radio?cmd=close", "已退出收音机并停音");
+        addRadioBtn(rRow1, "关闭收音机", "/radio?cmd=close", "已关闭收音机并停止播放");
         cRad.addView(rRow1, rowLp());
+        LinearLayout rVolRow = new LinearLayout(this);
+        addRadioBtn(rVolRow, "音量 -", "/radio?cmd=voldown", "副屏音量 -10%");
+        addRadioBtn(rVolRow, "音量 +", "/radio?cmd=volup", "副屏音量 +10%");
+        cRad.addView(rVolRow, rowLp());
         LinearLayout rRow2 = new LinearLayout(this);
         addRadioBtn(rRow2, "上一台", "/radio?cmd=prev", "已切上一台");
         addRadioBtn(rRow2, "下一台", "/radio?cmd=next", "已切下一台");
         addRadioBtn(rRow2, "选台菜单", "/radio?cmd=menu&cat=0", "副屏已打开选台菜单");
         addRadioBtn(rRow2, "播客列表", "/radio?cmd=menu&cat=4", "副屏已切到播客列表");
         cRad.addView(rRow2, rowLp());
+
+        SettingWidgets.divider(cRad);
+        SettingWidgets.subhead(cRad, "搜索更多电台（开源 radio-browser.info 电台库，免费无需 Key）");
+        radioSearchInput = UiKit.input(this, "输入关键词搜索电台（如 音乐 / 新闻 / FM / 城市名；留空看高票中文台）", "");
+        cRad.addView(radioSearchInput);
+        Button bRadSearch = mkBtn("搜索电台（取前 16 个可播 MP3 台）", UiKit.ACCENT, 13);
+        bRadSearch.setLayoutParams(btnLp());
+        cRad.addView(bRadSearch);
+        radioSearchBox = new LinearLayout(this);
+        radioSearchBox.setOrientation(LinearLayout.VERTICAL);
+        cRad.addView(radioSearchBox);
+        bRadSearch.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                final String kw = radioSearchInput != null ? radioSearchInput.getText().toString().trim() : "";
+                radioSearchBox.removeAllViews();
+                radioSearchBox.addView(UiKit.hint(MainActivity.this, "正在搜索 radio-browser 电台库…"));
+                new Thread(new Runnable() {
+                    @Override public void run() {
+                        try {
+                            final List<RadioBrowser.Station> sts = RadioBrowser.search(kw, 16);
+                            runOnUiThread(new Runnable() {
+                                @Override public void run() {
+                                    radioSearchBox.removeAllViews();
+                                    if (sts.isEmpty()) {
+                                        radioSearchBox.addView(UiKit.hint(MainActivity.this, "没有搜到可播放的 MP3 电台，换个关键词试试"));
+                                        return;
+                                    }
+                                    for (int i = 0; i < sts.size(); i++) {
+                                        final RadioBrowser.Station st = sts.get(i);
+                                        Button sb = mkBtn("▶ " + st.name + (st.bitrate > 0 ? " · " + st.bitrate + "k" : ""), UiKit.GLASS, 12);
+                                        sb.setTextColor(UiKit.TEXT_HI);
+                                        sb.setLayoutParams(btnLp());
+                                        sb.setOnClickListener(new View.OnClickListener() {
+                                            @Override public void onClick(View v) {
+                                                try {
+                                                    JSONObject jo = new JSONObject();
+                                                    jo.put("url", st.url);
+                                                    jo.put("name", st.name);
+                                                    jo.put("dur", 0);
+                                                    jo.put("pod", 0);
+                                                    postJsonToBoard("/radio", jo.toString(), "已让副屏播放：" + st.name);
+                                                } catch (Throwable t) { toast("构造播放指令失败：" + t.getMessage()); }
+                                            }
+                                        });
+                                        radioSearchBox.addView(sb);
+                                    }
+                                    radioSearchBox.addView(UiKit.hint(MainActivity.this, "点某台即让副屏直接拉流播放（需手机与副屏同一 Wi-Fi 下发地址；副屏需能访问该流地址）"));
+                                }
+                            });
+                        } catch (final Exception e) {
+                            runOnUiThread(new Runnable() {
+                                @Override public void run() {
+                                    radioSearchBox.removeAllViews();
+                                    radioSearchBox.addView(UiKit.hint(MainActivity.this, "搜索失败：" + e.getMessage() + "（手机需联网访问 radio-browser.info）"));
+                                }
+                            });
+                        }
+                    }
+                }, "radio-search").start();
+            }
+        });
 
         SettingWidgets.subhead(cRad, "内置台快速试听（亦可直接在副屏点台卡）");
         String[] stNames = {"中文新闻", "宝岛联播", "城市广播", "NPR英语", "亚洲热歌", "华语流行"};
@@ -3792,10 +3865,10 @@ public class MainActivity extends Activity {
     private static final String[] BADGE_BG_NAMES = {"曜石黑", "纯白", "奶白", "冰蓝", "樱花粉", "问号金", "森林绿", "星空紫"};
 
     private void buildBadgeCard() {
-        LinearLayout cBadge = UiKit.card(this, root1, "电子徽章（手机选图上传到副屏 6 槽位）", 1);
-        cBadge.addView(UiKit.hint(this, "流程：选槽位 1~6 → 点「从相册选图」（或在手机相册/文件管理里直接「分享 → 探路先锋」）→ 调缩放、拖动位置、选背景色 → 点绿色「上传到副屏」。图片按副屏原生 320×320 JPEG 直传，解码成功率最高。插 TF 卡自动存卡断电不丢；未插 TF 卡仅存内存、断电清空。需手机与副屏同一 Wi-Fi。"));
+        LinearLayout cBadge = UiKit.card(this, root1, "电子徽章（手机选图上传到副屏 8 槽位）", 1);
+        cBadge.addView(UiKit.hint(this, "流程：点 1~8 选槽位 → 点「从相册选图」（或在手机相册/文件管理里直接「分享 → 探路先锋」）→ 调缩放、拖动位置、选背景色 → 点绿色「上传到副屏」。图片按副屏原生 320×320 JPEG 直传，解码成功率最高。1~8 槽位直接列出并显示手机上传过的缩略图。插 TF 卡自动存卡断电不丢；未插 TF 卡仅存内存、断电清空。"));
 
-        // v3.34 电子徽章：板子为方形屏，预览与成品统一方形（320x320），不再裁圆
+        // 方形预览（无边框，贴合板子方形屏）
         LinearLayout ivWrap = new LinearLayout(this);
         ivWrap.setGravity(Gravity.CENTER_HORIZONTAL);
         badgePreviewIv = new ImageView(this);
@@ -3804,62 +3877,46 @@ public class MainActivity extends Activity {
         bdShape.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
         bdShape.setCornerRadius(dp(6));
         bdShape.setColor(Color.TRANSPARENT);
-        bdShape.setStroke(dp(2), UiKit.BORDER);
         badgePreviewIv.setBackground(bdShape);
         badgePreviewIv.setScaleType(ImageView.ScaleType.FIT_XY);
         ivWrap.addView(badgePreviewIv);
         cBadge.addView(ivWrap, fullLp());
         cBadge.addView(UiKit.hint(this, "在方形预览图上按住拖动即可微调主体位置；缩放、位置与背景色会烘进 320×320 图，与副屏方形槽位 1:1 对应。"));
 
-        final Spinner spSlot = new Spinner(this);
-        spSlot.setAdapter(new ArrayAdapter<String>(this, android.R.layout.simple_spinner_dropdown_item,
-                new String[]{"槽位 1", "槽位 2", "槽位 3", "槽位 4", "槽位 5", "槽位 6"}));
-        spSlot.setSelection(badgeSlot - 1);
-        spSlot.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override public void onItemSelected(AdapterView<?> p, View v, int pos, long id) {
-                badgeSlot = pos + 1;
-                refreshBadgeSlotBtns();
-                if (badgeUploadBtn != null) badgeUploadBtn.setText("上传到副屏 · 槽位 " + badgeSlot);
+        // 1~8 槽位直接列在 UI 上（不走下拉），已上传的槽位显示微缩图
+        SettingWidgets.subhead(cBadge, "槽位 1~8（点选；* 表示副屏已有图，缩略图为手机上传过的图）");
+        for (int r = 0; r < 2; r++) {
+            LinearLayout row = new LinearLayout(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            for (int c = 0; c < 4; c++) {
+                final int idx = r * 4 + c;
+                final int sIdx = idx + 1;
+                LinearLayout cell = new LinearLayout(this);
+                cell.setOrientation(LinearLayout.VERTICAL);
+                cell.setGravity(Gravity.CENTER_HORIZONTAL);
+                cell.setPadding(dp(4), dp(4), dp(4), dp(4));
+                cell.setClickable(true);
+                ImageView iv = new ImageView(this);
+                iv.setLayoutParams(new LinearLayout.LayoutParams(dp(50), dp(52)));
+                iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                iv.setBackground(UiKit.shapeStroke(UiKit.CREAM_LIGHT, UiKit.BORDER, dp(6), 1));
+                badgeThumbIvs[idx] = iv;
+                cell.addView(iv);
+                TextView lb = new TextView(this);
+                lb.setText(String.valueOf(sIdx));
+                lb.setTextSize(12.5f);
+                lb.setTypeface(UiKit.font(true));
+                lb.setTextColor(UiKit.TEXT_HI);
+                lb.setGravity(Gravity.CENTER);
+                badgeSlotLbls[idx] = lb;
+                cell.addView(lb);
+                cell.setOnClickListener(new View.OnClickListener() {
+                    @Override public void onClick(View v) { badgeSlot = sIdx; refreshBadgeSlotBtns(); }
+                });
+                row.addView(cell, weightLp());
             }
-            @Override public void onNothingSelected(AdapterView<?> p) {}
-        });
-        cBadge.addView(spSlot, rowLp());
-        final Spinner spBg = new Spinner(this);
-        spBg.setAdapter(new ArrayAdapter<String>(this, android.R.layout.simple_spinner_dropdown_item, BADGE_BG_NAMES));
-        for (int bi = 0; bi < BADGE_BG_NAMES.length; bi++) if (BADGE_BG_COLORS[bi] == badgeBgColor) spBg.setSelection(bi);
-        spBg.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override public void onItemSelected(AdapterView<?> p, View v, int pos, long id) {
-                badgeBgColor = BADGE_BG_COLORS[pos];
-                refreshBadgeBgBtns();
-                renderBadgePreview();
-            }
-            @Override public void onNothingSelected(AdapterView<?> p) {}
-        });
-        cBadge.addView(spBg, rowLp());
-        final Spinner spSlide = new Spinner(this);
-        spSlide.setAdapter(new ArrayAdapter<String>(this, android.R.layout.simple_spinner_dropdown_item,
-                new String[]{"轮播：关", "轮播：开"}));
-        spSlide.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override public void onItemSelected(AdapterView<?> p, View v, int pos, long id) {
-                boolean want = pos == 1;
-                if (want != badgeSlideOn) doBoardGet("/api/badge?op=slide", want ? "已打开徽章轮播" : "已关闭徽章轮播");
-            }
-            @Override public void onNothingSelected(AdapterView<?> p) {}
-        });
-        cBadge.addView(spSlide, rowLp());
-
-        SettingWidgets.subhead(cBadge, "上传到指定槽位（* 表示副屏该槽已有图）");
-        LinearLayout slotRow = new LinearLayout(this);
-        for (int i = 0; i < 6; i++) {
-            final int sIdx = i + 1;
-            Button b = mkBtn(String.valueOf(sIdx), i == 0 ? UiKit.ACCENT : UiKit.GLASS, 14);
-            badgeSlotBtns[i] = b;
-            slotRow.addView(b, weightLp());
-            b.setOnClickListener(new View.OnClickListener() {
-                @Override public void onClick(View v) { badgeSlot = sIdx; refreshBadgeSlotBtns(); }
-            });
+            cBadge.addView(row, rowLp());
         }
-        cBadge.addView(slotRow, rowLp());
 
         LinearLayout zRow = new LinearLayout(this);
         zRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -3967,31 +4024,23 @@ public class MainActivity extends Activity {
             @Override public void onClick(View v) { uploadBadgeToBoard(); }
         });
 
-        LinearLayout opRow1 = new LinearLayout(this);
-        Button bShowSlot = mkBtn("切到本槽", UiKit.GLASS, 13);
-        Button bOpenBadge = mkBtn("打开徽章", UiKit.GLASS, 13);
-        Button bSlide = mkBtn("轮播开关", UiKit.GLASS, 13);
-        Button bDone = mkBtn("上屏显示", UiKit.ACCENT, 13);
-        opRow1.addView(bShowSlot, weightLp());
-        opRow1.addView(bOpenBadge, weightLp());
-        opRow1.addView(bSlide, weightLp());
-        opRow1.addView(bDone, weightLp());
-        cBadge.addView(opRow1, rowLp());
-        opRow1.setVisibility(View.GONE);
-        ((View) badgeSlotBtns[0].getParent()).setVisibility(View.GONE);
-        ((View) badgeBgBtns[0].getParent()).setVisibility(View.GONE);
-        ((View) badgeBgBtns[4].getParent()).setVisibility(View.GONE);
-        bDone.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { doBoardGet("/api/badge?op=open&slot=" + badgeSlot, "徽章已上屏（滑动切换 / 轮播保持开启）"); refreshBadgeStatusSoon(); }
-        });
-        bShowSlot.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { doBoardGet("/api/badge?op=slot&slot=" + badgeSlot + "&open=1", "副屏已切到徽章槽位 " + badgeSlot); refreshBadgeStatusSoon(); }
+        LinearLayout opRow = new LinearLayout(this);
+        badgeSlideBtn = mkBtn("轮播：关", UiKit.GLASS, 13);
+        Button bOpenBadge = mkBtn("打开徽章", UiKit.ACCENT, 13);
+        opRow.addView(badgeSlideBtn, weightLp());
+        opRow.addView(bOpenBadge, weightLp());
+        cBadge.addView(opRow, rowLp());
+        badgeSlideBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                boolean want = !badgeSlideOn;
+                badgeSlideOn = want;
+                refreshBadgeSlotBtns();
+                doBoardGet("/api/badge?op=slide&on=" + (want ? 1 : 0), want ? "已打开徽章轮播" : "已关闭徽章轮播");
+                refreshBadgeStatusSoon();
+            }
         });
         bOpenBadge.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { doBoardGet("/api/badge?op=open&slot=" + badgeSlot, "已请求副屏打开电子徽章页"); refreshBadgeStatusSoon(); }
-        });
-        bSlide.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { doBoardGet("/api/badge?op=slide", "已切换徽章轮播开关"); refreshBadgeStatusSoon(); }
         });
 
         LinearLayout opRow2 = new LinearLayout(this);
@@ -4012,6 +4061,8 @@ public class MainActivity extends Activity {
                         .setPositiveButton("删除", new android.content.DialogInterface.OnClickListener() {
                             @Override public void onClick(android.content.DialogInterface d, int which) {
                                 doBoardGet("/api/badge?op=del&slot=" + badgeSlot, "已删除槽位 " + badgeSlot);
+                                clearBadgeThumb(badgeSlot);
+                                refreshBadgeSlotBtns();
                                 refreshBadgeStatusSoon();
                             }
                         }).show();
@@ -4023,6 +4074,42 @@ public class MainActivity extends Activity {
         refreshBadgeSlotBtns();
         renderBadgePreview();
         repositionCard(cBadge, root1, 1);
+    }
+
+    private File badgeThumbFile(int slot) {
+        return new File(getFilesDir(), "badge_thumb_" + slot + ".jpg");
+    }
+
+    @SuppressWarnings("deprecation")
+    private void saveBadgeThumb(int slot, Bitmap src) {
+        if (slot < 1 || slot > 8 || src == null) return;
+        try {
+            Bitmap bm = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888);
+            Canvas c = new Canvas(bm);
+            android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG | android.graphics.Paint.FILTER_BITMAP_FLAG);
+            c.drawBitmap(src, null, new android.graphics.Rect(0, 0, 96, 96), p);
+            FileOutputStream fos = new FileOutputStream(badgeThumbFile(slot));
+            try { bm.compress(Bitmap.CompressFormat.JPEG, 88, fos); } finally { try { fos.close(); } catch (Throwable ignored) {} }
+            badgeThumbBmps[slot - 1] = bm;
+        } catch (Throwable ignored) {}
+    }
+
+    private Bitmap loadBadgeThumb(int slot) {
+        if (slot < 1 || slot > 8) return null;
+        if (badgeThumbBmps[slot - 1] != null) return badgeThumbBmps[slot - 1];
+        File f = badgeThumbFile(slot);
+        if (!f.isFile() || f.length() <= 0) return null;
+        try {
+            Bitmap bm = BitmapFactory.decodeFile(f.getAbsolutePath());
+            if (bm != null) badgeThumbBmps[slot - 1] = bm;
+            return bm;
+        } catch (Throwable ignored) { return null; }
+    }
+
+    private void clearBadgeThumb(int slot) {
+        if (slot < 1 || slot > 8) return;
+        badgeThumbBmps[slot - 1] = null;
+        try { badgeThumbFile(slot).delete(); } catch (Throwable ignored) {}
     }
 
     private void setBadgeZoom(int z) {
@@ -4044,13 +4131,25 @@ public class MainActivity extends Activity {
     }
 
     private void refreshBadgeSlotBtns() {
-        for (int i = 0; i < badgeSlotBtns.length; i++) {
-            Button b = badgeSlotBtns[i];
-            if (b == null) continue;
+        if (badgeSlot < 1) badgeSlot = 1;
+        if (badgeSlot > 8) badgeSlot = 8;
+        for (int i = 0; i < 8; i++) {
             boolean sel = (i + 1 == badgeSlot);
             boolean has = (badgeMask & (1 << i)) != 0;
-            recolorButton(b, (i + 1) + (has ? "*" : ""), sel ? UiKit.ACCENT : (has ? UiKit.GREEN : UiKit.GLASS));
+            TextView lb = badgeSlotLbls[i];
+            if (lb != null) {
+                lb.setText((i + 1) + (has ? "*" : ""));
+                lb.setTextColor(sel ? UiKit.ACCENT : (has ? UiKit.GREEN : UiKit.TEXT_HI));
+            }
+            ImageView iv = badgeThumbIvs[i];
+            if (iv != null) {
+                iv.setBackground(UiKit.shapeStroke(sel ? 0xFFFFE08A : UiKit.CREAM_LIGHT,
+                        sel ? UiKit.ACCENT : UiKit.BORDER, dp(6), sel ? 3 : 1));
+                Bitmap bm = loadBadgeThumb(i + 1);
+                iv.setImageBitmap(bm);
+            }
         }
+        if (badgeSlideBtn != null) badgeSlideBtn.setText(badgeSlideOn ? "轮播：开" : "轮播：关");
         if (badgeUploadBtn != null) badgeUploadBtn.setText("上传到副屏 · 槽位 " + badgeSlot);
     }
 
@@ -4347,6 +4446,7 @@ public class MainActivity extends Activity {
                         if (okFinal && joFinal != null) {
                             badgeMask = joFinal.optInt("mask", badgeMask);
                             badgeSd = joFinal.optInt("sd", 0) == 1;
+                            saveBadgeThumb(slot, badgeCanvasBmp != null ? badgeCanvasBmp : badgeSrcBitmap);
                             refreshBadgeSlotBtns();
                             String msg = "槽位 " + slot + " 上传成功（320×320 高清，" + kbFinal + "KB，尝试 " + attFinal + " 次）！副屏已切到电子徽章页。" +
                                     (badgeSd ? "已同步保存到 TF 卡（断电不丢）。" : "当前未插 TF 卡：图片仅存在内存中，副屏断电/重启会清空；插 TF 卡可持久保存。");
@@ -4371,7 +4471,7 @@ public class MainActivity extends Activity {
 
     private static String occupiedText(int mask) {
         StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < 6; i++) {
+        for (int i = 0; i < 8; i++) {
             if ((mask & (1 << i)) != 0) {
                 if (sb.length() > 0) sb.append("、");
                 sb.append(i + 1).append(" 号");
@@ -4478,7 +4578,8 @@ public class MainActivity extends Activity {
                     int ii = q.indexOf("i=");
                     if (ii < 0) ii = q.indexOf("idx=");
                     if (ii >= 0) arg = Integer.parseInt(q.substring(ii).replaceAll("^[a-z]+=", "").replaceAll("[^0-9].*$", ""));
-                }
+                } else if ("volup".equals(c)) code = 10;
+                else if ("voldown".equals(c)) code = 11;
             }
         } catch (Throwable ignored) {}
         boolean bleSent = false;
