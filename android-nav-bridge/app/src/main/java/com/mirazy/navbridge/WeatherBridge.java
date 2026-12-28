@@ -68,6 +68,12 @@ public class WeatherBridge {
         }
     }
 
+    /** 和风 Host+Key 导入/保存后立即强制重拉，绕开 5 秒节流 */
+    public static void forceRefresh(final Context ctx) {
+        lastAttemptMs = 0L;
+        requestRefresh(ctx, true);
+    }
+
     public static void requestRefresh(final Context ctx, boolean force) {
         long now = System.currentTimeMillis();
         long minGap = force ? 5000L : 20000L;

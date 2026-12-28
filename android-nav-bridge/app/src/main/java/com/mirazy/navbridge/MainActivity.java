@@ -413,8 +413,6 @@ public class MainActivity extends Activity {
         marioDash = new UiKit.MarioDashView(this);
         cDash.addView(marioDash);
         cDash.addView(UiKit.hint(this, "金币提示：第一次使用请依次点「扫描并连接副屏蓝牙」→「开始导航」；想直接镜像高德 App 导航就开启下方的「高德App同步」。"));
-        // ⑦ 实时运行状态
-        LinearLayout cSt = UiKit.card(this, root, "实时运行状态", 7);
         statusText = new TextView(this);
         statusText.setTextSize(12.5f);
         statusText.setTypeface(UiKit.font(false));
@@ -709,7 +707,8 @@ public class MainActivity extends Activity {
             @Override public void onClick(View v) {
                 sp.edit().putString("qw_host", qwHostInput.getText().toString().trim())
                         .putString("qw_key", qwKeyInput.getText().toString().trim()).apply();
-                toast("和风配置已保存到本机");
+                WeatherBridge.forceRefresh(MainActivity.this); // 保存后立即生效，不等 5 分钟周期
+                toast("和风配置已保存到本机，正在拉取官方天气与预警…");
             }
         });
         bRefreshW.setOnClickListener(new View.OnClickListener() {
@@ -884,6 +883,7 @@ public class MainActivity extends Activity {
         super.onNewIntent(intent);
         setIntent(intent);
         handleIncomingShare(intent);
+        handleQwImportIntent(intent); // APP 已在运行时扫码/点深链导入和风 Key 必须走 onNewIntent
         handleOpenAiAlertIntent(intent);
         if (intent != null && intent.getBooleanExtra("open_plan", false)) {
             selectTab(0);
@@ -3923,7 +3923,7 @@ public class MainActivity extends Activity {
         if (qwKeyInput != null) qwKeyInput.setText(key);
         toast("和风 Host+Key 已一键导入本机，正在拉取官方天气与预警…");
         sendServiceAction(BridgeService.ACTION_REFRESH_WEATHER, null, true);
-        WeatherBridge.requestRefresh(MainActivity.this, true);
+        WeatherBridge.forceRefresh(MainActivity.this);
     }
 
     private void handleIncomingShare(Intent in) {
