@@ -77,6 +77,7 @@ public class BleClient {
     }
 
     private int scanRound = 0;
+    private volatile int scanFails = 0; // v3.37 省电：连续找不到副屏时扫描模式降为 LOW_POWER 并指数退避
     private long lastConnectStart = 0L;
 
     public void startAutoConnect() {
@@ -160,15 +161,17 @@ public class BleClient {
             List<ScanFilter> filters = new ArrayList<>();
             filters.add(new ScanFilter.Builder().setServiceUuid(ParcelUuid.fromString(BleProtocol.SERVICE_UUID_STR)).build());
             filters.add(new ScanFilter.Builder().setDeviceName(BleProtocol.DEV_NAME).build());
-            ScanSettings st = new ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build();
+            ScanSettings st = new ScanSettings.Builder().setScanMode(scanFails == 0
+                    ? ScanSettings.SCAN_MODE_LOW_LATENCY : ScanSettings.SCAN_MODE_LOW_POWER).build();
             scanner.startScan(filters, st, scanCb);
             final int myRound = ++scanRound;
             ioExec.schedule(new Runnable() {
                 @Override public void run() {
                     if (myRound != scanRound || closed || !autoConnect || isReady()) return;
                     stopScanInternal();
-                    NavStore.bleStatus = "12秒未搜到 " + BleProtocol.DEV_NAME + "，3秒后自动重扫（确认副屏已开机且未被别的手机占用蓝牙）";
-                    scheduleRescan(3000);
+                    scanFails++;
+                    NavStore.bleStatus = "12秒未搜到 " + BleProtocol.DEV_NAME + "，稍后自动重扫（确认副屏已开机且未被别的手机占用蓝牙）";
+                    scheduleRescan(Math.min(30000, 3000 + scanFails * 4000));
                 }
             }, 12, TimeUnit.SECONDS);
         } catch (Throwable t) {
@@ -214,6 +217,7 @@ public class BleClient {
             synchronized (BleClient.this) {
                 if (isReady() || writeInFlight) return;
             }
+            scanFails = 0;
             NavStore.bleDeviceMac = dev.getAddress();
             NavStore.bleStatus = "找到副屏 " + dev.getAddress() + "，连接中…";
             ioExec.execute(new Runnable() {
@@ -223,8 +227,9 @@ public class BleClient {
 
         @Override public void onScanFailed(int errorCode) {
             NavStore.bleScanning = false;
-            NavStore.bleStatus = "蓝牙扫描失败 code=" + errorCode + "，3秒后重试";
-            scheduleRescan(3000);
+            NavStore.bleStatus = "蓝牙扫描失败 code=" + errorCode + "，稍后重试";
+            scanFails++;
+            scheduleRescan(Math.min(30000, 3000 + scanFails * 4000));
         }
     };
 
@@ -279,6 +284,7 @@ public class BleClient {
                     if (closed) return;
                     if (newState == BluetoothProfile.STATE_CONNECTED) {
                         NavStore.bleConnected = true;
+                        scanFails = 0;
                         NavStore.bleStatus = "GATT 已连接，发现服务与协商 MTU…";
                         try { g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH); } catch (Throwable ignored) {}
                         try { g.requestMtu(247); } catch (Throwable ignored) {}
@@ -392,7 +398,27 @@ public class BleClient {
         // 发送握手
         byte[] hs = new byte[]{(byte) 1, (byte) 1, (byte) (sessionId & 0xff), (byte) ((sessionId >> 8) & 0xff)};
         enqueueFramesLocked(BleProtocol.TYPE_CONN, hs);
+        // v3.37 省电：告诉副屏本机 APP 活跃状态（前台/导航=1 → 1 秒心跳；后台空闲=0 → 板端降到 4 秒心跳，减少手机唤醒）
+        enqueueFramesLocked(BleProtocol.TYPE_APP_MODE, new byte[]{(byte) (BridgeService.isHighActivityStatic() ? 1 : 0)});
         pumpWrites();
+        try { BridgeService.onBleReadyStatic(); } catch (Throwable ignored) {}
+    }
+
+    /** v3.37 省电：按当前活动等级切换 BLE 连接参数（导航/前台 HIGH 低延迟；后台空闲 LOW_POWER 降低射频占空比） */
+    public void applyConnPriority() {
+        try {
+            ioExec.execute(new Runnable() {
+                @Override public void run() {
+                    BluetoothGatt g = gatt;
+                    if (g == null || !servicesReady) return;
+                    try {
+                        boolean high = BridgeService.isHighActivityStatic();
+                        g.requestConnectionPriority(high ? BluetoothGatt.CONNECTION_PRIORITY_HIGH
+                                : BluetoothGatt.CONNECTION_PRIORITY_LOW_POWER);
+                    } catch (Throwable ignored) {}
+                }
+            });
+        } catch (Throwable ignored) {}
     }
 
     public void sendBatch(byte[] snap, byte[] route, byte[] map) {
@@ -642,6 +668,16 @@ public class BleClient {
             NavStore.bleLastHbTs = System.currentTimeMillis();
             NavStore.bleConnected = true;
             NavStore.bleStatus = "副屏已连接 · MTU " + mtu + " · 心跳正常";
+        } else if (type == BleProtocol.TYPE_AI_ALERT && len >= 2) {
+            // v3.37 省电事件唤醒：副屏进入 AI 待确认/完成即 BLE 通知，手机只需此时拉一次 /aistate（替代 2 秒常驻轮询）
+            int st = payload[0] & 0xff;
+            int pct = payload[1] & 0xff;
+            long ast = 0L;
+            if (len >= 6) {
+                ast = (payload[2] & 0xffL) | ((payload[3] & 0xffL) << 8)
+                        | ((payload[4] & 0xffL) << 16) | ((payload[5] & 0xffL) << 24);
+            }
+            try { BridgeService.onBoardAiAlertStatic(st, ast, pct); } catch (Throwable ignored) {}
         } else if (type == BleProtocol.TYPE_PANEL_REQ && len > 0) {
             try {
                 String s = new String(payload, 0, len, java.nio.charset.StandardCharsets.UTF_8).trim();

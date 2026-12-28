@@ -1874,8 +1874,9 @@ public class MainActivity extends Activity {
         String tr = NavStore.transport;
         sb.append("【推送通道】").append("ble".equals(tr) ? "蓝牙 BLE 直推" : "WiFi 网络备用").append('\n');
         sb.append("【蓝牙状态】").append(NavStore.bleStatus);
-        if (NavStore.bleConnected && System.currentTimeMillis() - NavStore.bleLastHbTs > 5000 && NavStore.bleLastHbTs > 0) {
-            sb.append("（注意：5秒未收到副屏心跳）");
+        if (NavStore.bleConnected && System.currentTimeMillis() - NavStore.bleLastHbTs > 16000 && NavStore.bleLastHbTs > 0) {
+            // v3.37：APP 退后台空闲时板端心跳降为 4 秒一次，16 秒未收到才算异常
+            sb.append("（注意：16秒未收到副屏心跳）");
         }
         sb.append('\n');
         if ("wifi".equals(tr)) {
@@ -2065,6 +2066,9 @@ public class MainActivity extends Activity {
             }
         } catch (Throwable ignored) {}
         try { BridgeService.startAiAlertLoopStatic(getApplicationContext()); } catch (Throwable ignored) {}
+        // v3.37 省电/实时：回前台立即拉一次 AI 状态并切回高活动档（GPS/BLE 参数/10Hz 外推）
+        try { BridgeService.requestAiPollNow(); } catch (Throwable ignored) {}
+        try { BridgeService.refreshPowerModeStatic(); } catch (Throwable ignored) {}
         try { if (sdkMapView != null) sdkMapView.onResume(); } catch (Throwable ignored) {}
         uiHandler.removeCallbacks(ticker);
         uiHandler.post(ticker);
@@ -4774,6 +4778,8 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         NavStore.appInForeground = false;
+        // v3.37 省电：退后台立刻降档（停 GPS、BLE 低占空比、板端心跳 4 秒、AI 改事件驱动）
+        try { BridgeService.refreshPowerModeStatic(); } catch (Throwable ignored) {}
         try { if (sdkMapView != null) sdkMapView.onPause(); } catch (Throwable ignored) {}
         uiHandler.removeCallbacks(ticker);
         super.onPause();

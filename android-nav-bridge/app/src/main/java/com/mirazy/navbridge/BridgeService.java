@@ -99,6 +99,8 @@ public class BridgeService extends Service {
 
     // MotoNav 式 10Hz 距离外推：1Hz 算路回调之间按车速平滑推进距离，HUD 数字连续跳动
     private long lastFullTickMs = 0L;
+    private long lastMediaStateMs = 0L;
+    private String lastMediaStateKey = "";
     private long lastListenerCheckMs = 0L;
     private int baseDist = 300;
     private long baseDistTs = 0L;
@@ -166,13 +168,8 @@ public class BridgeService extends Service {
         sAppCtxStatic = getApplicationContext();
         sBoardPortStatic = boardPort;
         startFg("后台服务运行中");
-        try {
-            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
-            if (pm != null) {
-                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "navbridge:nav");
-                wakeLock.acquire(24 * 60 * 60 * 1000L);
-            }
-        } catch (Throwable ignored) {}
+        // v3.37 省电策略：不再常驻 PARTIAL_WAKE_LOCK（原 24h 持锁让 CPU 永不休眠）。
+        // 仅导航/巡航/高德镜像期间按需持锁（updatePowerMode），其余时间 CPU 可进深度睡眠，靠 BLE 事件唤醒。
         ensureBleClient();
         NavStore.callShowEnabled = getSharedPreferences("navbridge", MODE_PRIVATE).getBoolean("call_show", true);
         try { RideRecorder.init(this); } catch (Throwable ignored) {}
@@ -222,7 +219,8 @@ public class BridgeService extends Service {
                             c.disconnect();
                         }
                     } catch (Throwable ignored) {}
-                    try { Thread.sleep(60000); } catch (InterruptedException ie) { return; }
+                    // v3.37 省电：APP 在前台时 60 秒补一次发现；后台/息屏降到 10 分钟一次（换网时前台打开 APP 会立即重发现）
+                    try { Thread.sleep(NavStore.appInForeground ? 60000 : 600000); } catch (InterruptedException ie) { return; }
                 }
             }
         }, "lan_disc").start();
@@ -977,10 +975,83 @@ public class BridgeService extends Service {
             sAiAlertExec = Executors.newSingleThreadScheduledExecutor();
             sAiAlertExec.scheduleWithFixedDelay(new Runnable() {
                 @Override public void run() {
-                    try { pollAiTaskAlertStatic(); } catch (Throwable ignored) {}
+                    try { aiPollTick(); } catch (Throwable ignored) {}
                 }
-            }, 0, 2, TimeUnit.SECONDS);
+            }, 0, 1, TimeUnit.SECONDS);
         }
+    }
+
+    // ===== v3.37 省电：AI 状态事件驱动轮询（替代 2 秒常驻轮询，一天少 ~43000 次 HTTP） =====
+    // 后台空闲（BLE 在线、无待确认任务、APP 不在前台）不主动轮询：副屏 AI 待确认/完成时用 BLE 0x27 事件唤醒（requestAiPollNow），
+    // 仅在收到事件/重连/前台/待确认未决时才拉 /aistate；并留 5 分钟（BLE 在线）或 30 秒（无 BLE）兜底自愈。
+    private static volatile long aiLastPollMs = 0L;
+    private static volatile boolean aiPollNow = false;
+    private static volatile long aiPendingSinceMs = 0L;
+
+    /** 立即触发一次 /aistate 拉取（板端 BLE 0x27 事件 / APP 回前台 / BLE 重连 / 点选确认后回执同步）。 */
+    public static void requestAiPollNow() {
+        aiPollNow = true;
+        ScheduledExecutorService ex = sAiAlertExec;
+        if (ex != null && !ex.isShutdown()) {
+            try {
+                ex.execute(new Runnable() { @Override public void run() {
+                    try { aiPollTick(); } catch (Throwable ignored) {}
+                }});
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    private static boolean aiPollDue(long now) {
+        if (aiPollNow) return true;
+        if (NavStore.appInForeground) return now - aiLastPollMs >= 2000L;
+        if (aiAlertState == 1) {
+            // 待确认未决：已点选等电脑端回执 10 秒一次；刚出现 2 分钟内 3 秒实时跟进；久悬未决降为 15 秒（仍会 20 秒重提醒）
+            long age = aiPendingSinceMs > 0 ? (now - aiPendingSinceMs) : 0L;
+            long iv = isAiPickedLocally() ? 10000L : (age < 120000L ? 3000L : 15000L);
+            return now - aiLastPollMs >= iv;
+        }
+        boolean bleAlive = NavStore.bleConnected && NavStore.bleLastHbTs > 0 && (now - NavStore.bleLastHbTs) < 16000L;
+        if (bleAlive) return now - aiLastPollMs >= 300000L; // BLE 在线：事件驱动，仅 5 分钟兜底
+        return now - aiLastPollMs >= 30000L; // 无 BLE：30 秒兜底（WiFi 通道）
+    }
+
+    private static void aiPollTick() {
+        long now = System.currentTimeMillis();
+        if (!aiPollDue(now)) return;
+        aiPollNow = false;
+        aiLastPollMs = now;
+        pollAiTaskAlertStatic();
+    }
+
+    /** 副屏 BLE 0x27 事件（AI 待确认/完成）：唤醒手机立即拉一次 /aistate 并弹重要通知。 */
+    public static void onBoardAiAlertStatic(int st, long seq, int pct) {
+        NavStore.aiAlertDiag = nowHms() + " 副屏BLE事件 st=" + st + " seq=" + seq + " pct=" + pct;
+        requestAiPollNow();
+    }
+
+    /** BLE 重连/就绪：补拉一次 AI 状态（防断线期间漏掉事件），并刷新省电模式。 */
+    public static void onBleReadyStatic() {
+        requestAiPollNow();
+        try { refreshPowerModeStatic(); } catch (Throwable ignored) {}
+    }
+
+    /** 高活动（前台/导航/镜像/待确认）→ 10Hz 外推、GPS、HIGH 连接参数、1s 心跳；否则全部降档省电。 */
+    public static boolean isHighActivityStatic() {
+        return NavStore.appInForeground || NavStore.navSessionActive || NavStore.mirrorAmapEnabled
+                || NavStore.cruiseActive || NavStore.sdkNavActive || aiAlertState == 1;
+    }
+
+    public static void refreshPowerModeStatic() {
+        if (activeInstance == null) return;
+        try {
+            // 统一切到主线程执行：定位监听/后台策略调用需主 Looper，且天然串行避免并发抖动
+            new android.os.Handler(android.os.Looper.getMainLooper()).post(new Runnable() {
+                @Override public void run() {
+                    BridgeService s = activeInstance;
+                    if (s != null) { try { s.updatePowerMode(); } catch (Throwable ignored) {} }
+                }
+            });
+        } catch (Throwable ignored) {}
     }
 
     private static String nowHms() {
@@ -1066,19 +1137,31 @@ public class BridgeService extends Service {
             boolean stateJump = (aiAlertLastState != st);
             aiAlertLastSeq = seq;
             aiAlertLastState = st;
+            if (prevSt != st) { try { refreshPowerModeStatic(); } catch (Throwable ignored) {} }
             android.content.SharedPreferences sp = app.getSharedPreferences("navbridge", Context.MODE_PRIVATE);
             long nowMs = System.currentTimeMillis();
+            if (st == 1) { if (prevSt != 1 || aiPendingSinceMs == 0L) aiPendingSinceMs = nowMs; }
+            else aiPendingSinceMs = 0L;
 
             // v3.34 用户点过选项后：同一任务(seq + optsig 未变)在电脑端处理完前，绝不重弹通知/悬浮窗/卡片
+            // v3.37 增强：点选时若进程被系统回收（aiAlertSeq=0 来不及记录 seq），用 ai_picked_pending + optsig 兜底，首次拉取自动认领 seq
             long pickedSeq = sp.getLong("ai_picked_seq", -1L);
             String pickedSig = sp.getString("ai_picked_optsig", "");
-            boolean sameTaskPicked = (pickedSeq > 0L && pickedSeq == seq
-                    && pickedSig != null && pickedSig.equals(aiAlertOptSig));
-            if (sameTaskPicked && st != 1) {
-                sp.edit().remove("ai_picked_seq").remove("ai_picked_optsig").apply();
-                sameTaskPicked = false;
-            } else if (!sameTaskPicked && pickedSeq > 0L && pickedSeq != seq) {
-                sp.edit().remove("ai_picked_seq").remove("ai_picked_optsig").apply();
+            boolean pickedPending = sp.getBoolean("ai_picked_pending", false);
+            boolean sigMatch = pickedSig != null && pickedSig.length() > 0 && pickedSig.equals(aiAlertOptSig);
+            boolean sameTaskPicked = false;
+            if (st == 1) {
+                if ((pickedPending || (pickedSeq > 0L && pickedSeq == seq)) && sigMatch) {
+                    sameTaskPicked = true;
+                    if (pickedPending || pickedSeq != seq) {
+                        sp.edit().putLong("ai_picked_seq", seq).putBoolean("ai_picked_pending", false).apply();
+                    }
+                } else if (pickedPending || pickedSeq > 0L) {
+                    // 非同一任务或选项签名已变（新的确认/提问来了）：清掉旧标记，恢复正常提醒
+                    sp.edit().remove("ai_picked_seq").remove("ai_picked_optsig").remove("ai_picked_pending").apply();
+                }
+            } else if (pickedSeq > 0L || pickedPending) {
+                sp.edit().remove("ai_picked_seq").remove("ai_picked_optsig").remove("ai_picked_pending").apply();
             }
             if (sameTaskPicked && st == 1) {
                 try {
@@ -1173,6 +1256,7 @@ public class BridgeService extends Service {
             app.getSharedPreferences("navbridge", Context.MODE_PRIVATE).edit()
                     .putLong("ai_picked_seq", aiAlertSeq)
                     .putString("ai_picked_optsig", pickedSig != null ? pickedSig : "")
+                    .putBoolean("ai_picked_pending", true)
                     .apply();
         } catch (Throwable ignored) {}
         aiAlertLastNotifKey = "";
@@ -1185,8 +1269,9 @@ public class BridgeService extends Service {
             android.content.SharedPreferences sp = app.getSharedPreferences("navbridge", Context.MODE_PRIVATE);
             long ps = sp.getLong("ai_picked_seq", -1L);
             String psig = sp.getString("ai_picked_optsig", "");
-            return aiAlertState == 1 && ps > 0L && ps == aiAlertSeq
-                    && psig != null && psig.equals(aiAlertOptSig);
+            boolean pending = sp.getBoolean("ai_picked_pending", false);
+            return aiAlertState == 1 && psig != null && psig.length() > 0 && psig.equals(aiAlertOptSig)
+                    && (pending || (ps > 0L && ps == aiAlertSeq));
         } catch (Throwable t) { return false; }
     }
 
@@ -1228,6 +1313,8 @@ public class BridgeService extends Service {
             NavStore.aiAlertDiag = nowHms() + " 选项回传失败:" + t.getMessage();
         } finally {
             if (cc != null) cc.disconnect();
+            // 点选后 2~3 秒再拉一次状态，尽快拿到电脑端回执 pmsg / 状态回落（避免空等）
+            try { aiLastPollMs = 0L; requestAiPollNow(); } catch (Throwable ignored) {}
         }
     }
 
@@ -1271,6 +1358,7 @@ public class BridgeService extends Service {
                 } finally { if (cc != null) cc.disconnect(); }
             }
         }, "ai-confirm-sync").start();
+        try { aiLastPollMs = 0L; requestAiPollNow(); } catch (Throwable ignored) {}
     }
 
     /** 下拉通知左侧大图标：统一使用全彩马里奥桌面图标（圆角方形原图），杜绝状态/通知左侧不是马里奥。 */
@@ -1477,15 +1565,70 @@ public class BridgeService extends Service {
         }
     }
 
+    // v3.37 省电：定位只在「导航/巡航/高德镜像/APP 前台」时开启；后台空闲彻底停止 GPS（空闲不再每秒定位）
+    private void stopLocationUpdates() {
+        try {
+            LocationManager lm = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
+            if (lm != null) lm.removeUpdates(locListener);
+        } catch (Throwable ignored) {}
+    }
+
+    private boolean needLocation() {
+        return NavStore.navSessionActive || NavStore.mirrorAmapEnabled || NavStore.cruiseActive
+                || NavStore.sdkNavActive || NavStore.appInForeground;
+    }
+
     private void ensureLoopsRunning() {
         startFg("后台服务运行中");
-        startLocationUpdates();
         NavStore.bridgeRunning = true;
         if ("ble".equals(transport)) {
             ensureBleClient();
             if (bleClient != null) bleClient.startAutoConnect();
         }
         if (pushExec == null || pushExec.isShutdown()) startPushLoop();
+        updatePowerMode();
+    }
+
+    private int lastPowerKey = -1;
+
+    private int curPowerKey() {
+        int k = 0;
+        if (NavStore.navSessionActive) k |= 1;
+        if (NavStore.mirrorAmapEnabled) k |= 2;
+        if (NavStore.cruiseActive) k |= 4;
+        if (NavStore.sdkNavActive) k |= 8;
+        if (NavStore.appInForeground) k |= 16;
+        if (aiAlertState == 1) k |= 32;
+        return k;
+    }
+
+    /** v3.37 省电总闸：按当前活动等级统一开关 WakeLock / GPS / BLE 连接参数 / 板端心跳档位；幂等。 */
+    private void updatePowerMode() {
+        boolean nav = NavStore.navSessionActive || NavStore.mirrorAmapEnabled || NavStore.cruiseActive || NavStore.sdkNavActive;
+        try {
+            if (nav) {
+                if (wakeLock == null) {
+                    PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+                    if (pm != null) wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "navbridge:nav");
+                }
+                if (wakeLock != null && !wakeLock.isHeld()) wakeLock.acquire(30 * 60 * 1000L);
+            } else if (wakeLock != null && wakeLock.isHeld()) {
+                wakeLock.release();
+            }
+        } catch (Throwable ignored) {}
+        if (needLocation()) startLocationUpdates(); else stopLocationUpdates();
+        try { if (bleClient != null) bleClient.applyConnPriority(); } catch (Throwable ignored) {}
+        try {
+            if (bleClient != null && bleClient.isReady()) {
+                boolean active = NavStore.appInForeground || nav || aiAlertState == 1;
+                bleClient.sendTyped(BleProtocol.TYPE_APP_MODE, new byte[]{(byte) (active ? 1 : 0)}, false);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private boolean pushFastMode() {
+        return NavStore.navSessionActive || NavStore.mirrorAmapEnabled || NavStore.cruiseActive
+                || NavStore.sdkNavActive || NavStore.appInForeground;
     }
 
     private float curMpp() { return smoothMpp; }
@@ -1500,14 +1643,21 @@ public class BridgeService extends Service {
     private void startPushLoop() {
         if (pushExec != null) pushExec.shutdownNow();
         pushExec = Executors.newSingleThreadScheduledExecutor();
-        pushExec.scheduleWithFixedDelay(new Runnable() {
+        // v3.37 省电：活跃（导航/镜像/巡航/前台）100ms 10Hz 平滑外推；后台空闲 800ms（CPU 休眠时不产生唤醒）
+        final Runnable tick = new Runnable() {
             @Override public void run() {
                 try { tickPush(); }
                 catch (Throwable t) {
                     NavStore.lastPushMsg = "推送异常: " + t.getClass().getSimpleName() + " " + t.getMessage();
                 }
+                try {
+                    if (pushExec != null && !pushExec.isShutdown()) {
+                        pushExec.schedule(this, pushFastMode() ? 100L : 800L, TimeUnit.MILLISECONDS);
+                    }
+                } catch (Throwable ignored) {}
             }
-        }, 0, 100, TimeUnit.MILLISECONDS);
+        };
+        pushExec.schedule(tick, 0, TimeUnit.MILLISECONDS);
     }
 
     private int tickCounter = 0;
@@ -1619,6 +1769,9 @@ public class BridgeService extends Service {
     private void tickPush() {
         updatePhoneIp();
         long now = System.currentTimeMillis();
+        // v3.37 省电：活动等级变化（进入/退出导航、切前后台、AI 待确认）即时同步 WakeLock/GPS/BLE 档位
+        int pk = curPowerKey();
+        if (pk != lastPowerKey) { lastPowerKey = pk; try { refreshPowerModeStatic(); } catch (Throwable ignored) {} }
         boolean fullTick = (now - lastFullTickMs >= 950L);
 
         // 10Hz 平滑帧：仅外推 SNAP 距离，不重算路线、不下发大地图包
@@ -1666,7 +1819,12 @@ public class BridgeService extends Service {
             if (NavStore.musicPlaying && NavStore.musicPosTs > 0) posNow += (mNow - NavStore.musicPosTs);
             if (posNow < 0) posNow = 0;
             if (NavStore.musicDurMs > 0 && posNow > NavStore.musicDurMs) posNow = NavStore.musicDurMs;
-            if (bleReady) {
+            // v3.37 省电：媒体进度帧只在播放中（约 1Hz）或进度/音量变化时发送；暂停/空闲时不空发，避免每秒用 BLE 唤醒板端与手机
+            String mdKey = posNow / 1000L + "|" + NavStore.musicDurMs + "|" + NavStore.musicVolPct + "|" + NavStore.musicPlaying + "|" + (bleReady ? 1 : 0);
+            boolean mdChanged = !mdKey.equals(lastMediaStateKey);
+            if (bleReady && (mdChanged || (NavStore.musicPlaying && mNow - lastMediaStateMs > 1500L))) {
+                lastMediaStateKey = mdKey;
+                lastMediaStateMs = mNow;
                 bleClient.sendTyped(BleProtocol.TYPE_MEDIA_STATE,
                         BleProtocol.packMediaState(posNow, NavStore.musicDurMs, NavStore.musicVolPct), true);
             }
