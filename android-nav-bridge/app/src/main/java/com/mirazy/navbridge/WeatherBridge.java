@@ -62,7 +62,8 @@ public class WeatherBridge {
             lastBlePushMs = now;
             bleSent = bs.sendWeatherBleOnly(d);
         }
-        if ((!transportBle || !bleSent) && now - lastWifiPushMs > 30 * 1000L) {
+        if (((!transportBle || !bleSent) && now - lastWifiPushMs > 30 * 1000L)
+                || (now - lastWifiPushMs > 60 * 1000L)) {
             lastWifiPushMs = now;
             if (bs != null) bs.sendWeatherWifiOnly(d);
         }
@@ -105,15 +106,12 @@ public class WeatherBridge {
 
     private static WeatherData fetchAll(Context ctx) throws Exception {
         SharedPreferences sp = ctx.getSharedPreferences("navbridge", Context.MODE_PRIVATE);
-        double lat = NavStore.hasGps ? NavStore.lat : 0;
-        double lon = NavStore.hasGps ? NavStore.lon : 0;
-        if (lat == 0 && lon == 0) {
-            lat = Double.parseDouble(sp.getString("w_lat", "0"));
-            lon = Double.parseDouble(sp.getString("w_lon", "0"));
-        } else {
+        boolean fromGps = NavStore.gpsFresh(5 * 60 * 1000L) && (NavStore.lat != 0 || NavStore.lon != 0);
+        double lat = fromGps ? NavStore.lat : 0;
+        double lon = fromGps ? NavStore.lon : 0;
+        if (fromGps) {
             sp.edit().putString("w_lat", String.valueOf(lat)).putString("w_lon", String.valueOf(lon)).apply();
         }
-        boolean fromGps = NavStore.hasGps && (NavStore.lat != 0 || NavStore.lon != 0);
         String ipCity = "";
         // 无实时 GPS 时优先用 ipwho.is(lang=zh-CN) 中文 IP 定位（比陈旧缓存坐标更贴合当前所在城市，且直接返回简体中文城市名）
         if (!fromGps) {
@@ -248,9 +246,11 @@ public class WeatherBridge {
             }
         }
 
-        if (!Double.isNaN(d.elev) && d.elev > -500 && !NavStore.hasAlt) {
+        if (!Double.isNaN(d.elev) && d.elev > -500 && !NavStore.gpsFresh(10 * 60 * 1000L)) {
             NavStore.alt = (float) d.elev;
         }
+        d.wlat = lat;
+        d.wlon = lon;
         try { fillPlaceAndLandmark(sp, d, lat, lon, fromGps, ipCity); } catch (Throwable ignored) {}
         return d;
     }

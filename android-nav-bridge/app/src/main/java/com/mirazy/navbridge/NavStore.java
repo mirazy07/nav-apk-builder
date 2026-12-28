@@ -102,6 +102,10 @@ public class NavStore {
     public static volatile float hdg = 0f;
     public static volatile long lastGpsTs = 0L;
     public static volatile String gpsText = "尚未获取定位";
+    public static boolean gpsFresh(long maxAgeMs) {
+        long t = lastGpsTs;
+        return hasGps && t > 0L && (System.currentTimeMillis() - t) < maxAgeMs;
+    }
 
     public static volatile String lastAmapMsg = "高德接口：未请求";
     public static volatile String phoneIpv4 = "";

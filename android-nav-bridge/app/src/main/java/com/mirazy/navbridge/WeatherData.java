@@ -34,6 +34,7 @@ public class WeatherData {
     public String alertText = "";
     public String source = "Open-Meteo";
     public double elev = Double.NaN;
+    public double wlat = 0, wlon = 0;
 
     public static String windDirText(int deg) {
         int d = ((deg % 360) + 360) % 360;
@@ -81,6 +82,11 @@ public class WeatherData {
             o.put("lmk", lmk == null ? "" : lmk);
             o.put("at", alertTitle == null ? "" : alertTitle);
             o.put("ax", alertText == null ? "" : alertText);
+            if (!Double.isNaN(elev)) o.put("welev", (int) Math.round(elev));
+            if (wlat != 0 || wlon != 0) {
+                o.put("wlat", Math.round(wlat * 100000.0) / 100000.0);
+                o.put("wlon", Math.round(wlon * 100000.0) / 100000.0);
+            }
         } catch (Throwable ignored) {}
         return o;
     }

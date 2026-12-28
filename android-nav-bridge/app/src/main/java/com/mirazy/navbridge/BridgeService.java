@@ -125,6 +125,13 @@ public class BridgeService extends Service {
     private final LocationListener locListener = new LocationListener() {
         @Override public void onLocationChanged(Location loc) {
             if (loc == null) return;
+            long now = System.currentTimeMillis();
+            long fixTs = loc.getTime() > 0L ? loc.getTime() : now;
+            // 拒绝系统缓存的旧定位（如出差/旅行留下的外地定位），否则会把外地旧坐标当成当前 GPS 推给副屏
+            if (Math.abs(now - fixTs) > 3 * 60 * 1000L) {
+                NavStore.gpsText = "已忽略过旧缓存定位（" + ((now - fixTs) / 60000L) + "分钟前，" + loc.getProvider() + "），等待实时定位…";
+                return;
+            }
             NavStore.hasGps = true;
             NavStore.lat = loc.getLatitude();
             NavStore.lon = loc.getLongitude();
@@ -132,7 +139,7 @@ public class BridgeService extends Service {
             else NavStore.speedKmh = Math.max(0f, NavStore.speedKmh * 0.8f);
             if (loc.hasAltitude()) { NavStore.alt = (float) loc.getAltitude(); NavStore.hasAlt = true; }
             if (loc.hasBearing() && NavStore.speedKmh > 2f) NavStore.hdg = loc.getBearing();
-            NavStore.lastGpsTs = System.currentTimeMillis();
+            NavStore.lastGpsTs = fixTs;
             NavStore.gpsText = String.format(java.util.Locale.US, "%.5f, %.5f（车速 %.0f km/h，海拔 %.0f m）",
                     NavStore.lat, NavStore.lon, NavStore.speedKmh, NavStore.alt);
             try {
@@ -1379,7 +1386,7 @@ public class BridgeService extends Service {
                     if (l != null && (last == null || l.getTime() > last.getTime())) last = l;
                 } catch (Throwable ignored) {}
             }
-            if (last != null) locListener.onLocationChanged(last);
+            if (last != null && System.currentTimeMillis() - last.getTime() <= 3 * 60 * 1000L) locListener.onLocationChanged(last);
         } catch (Throwable t) {
             NavStore.gpsText = "定位启动失败: " + t.getMessage();
         }
@@ -1844,7 +1851,8 @@ public class BridgeService extends Service {
             j.put("road", road);
             if (eta.length() > 0) j.put("eta", eta);
             j.put("speed", Math.max(0, Math.round(NavStore.speedKmh)));
-            j.put("alt", Math.round(NavStore.alt));
+            // 仅在近期真实 GPS 带海拔时下发 alt，避免把旧海拔或默认 0 当成实时 GPS 海拔压过当地地形海拔
+            if (NavStore.hasAlt && NavStore.gpsFresh(10 * 60 * 1000L)) j.put("alt", Math.round(NavStore.alt));
             if (hasTemp) j.put("temp", Math.round(tempC));
             j.put("hdg", ((Math.round(hdg) % 360) + 360) % 360);
             j.put("mpp", curMpp());
@@ -2049,7 +2057,8 @@ public class BridgeService extends Service {
         if (d != null && d.valid) { tempC = d.tempC10 / 10.0; hasTemp = true; }
         boolean bleOk = bleClient != null && bleClient.isReady();
         if (bleOk) sendWeatherBleOnly(d);
-        if (!bleOk || "wifi".equals(transport)) sendWeatherWifiOnly(d);
+        // WiFi 天气包额外携带 wlat/wlon/welev，确保副屏地名、坐标、地形海拔同源
+        sendWeatherWifiOnly(d);
     }
 
     public void openWeatherPageOnBoard(final boolean open) {
