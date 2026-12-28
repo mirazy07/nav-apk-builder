@@ -1959,10 +1959,11 @@ public class BridgeService extends Service {
         } catch (Exception ignored) {}
     }
 
-    public void sendWeatherBleOnly(WeatherData d) {
+    public boolean sendWeatherBleOnly(WeatherData d) {
         if (bleClient != null && bleClient.isReady()) {
-            try { bleClient.sendWeather(BleProtocol.packWeather(d)); } catch (Throwable ignored) {}
+            try { bleClient.sendWeather(BleProtocol.packWeather(d)); return true; } catch (Throwable ignored) {}
         }
+        return false;
     }
 
     public void sendWeatherWifiOnly(final WeatherData d) {
