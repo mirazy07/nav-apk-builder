@@ -3,7 +3,7 @@ package com.mirazy.navbridge;
 /** 跨服务共享的最新状态（内存 volatile） */
 public class NavStore {
     public static volatile String aiAlertDiag = "尚未拉取";
-    public static final String APP_VER = "3.30"; // 仅供内部日志识别，界面不展示版本号
+    public static final String APP_VER = "3.31"; // 仅供内部日志识别，界面不展示版本号
     public static volatile String notifMediaTitle = "";
     public static volatile String notifMediaArtist = "";
     public static volatile long notifMediaTs = 0L;
@@ -102,6 +102,7 @@ public class NavStore {
     public static volatile float hdg = 0f;
     public static volatile long lastGpsTs = 0L;
     public static volatile String gpsText = "尚未获取定位";
+    public static volatile boolean appInForeground = false;
     public static boolean gpsFresh(long maxAgeMs) {
         long t = lastGpsTs;
         return hasGps && t > 0L && (System.currentTimeMillis() - t) < maxAgeMs;

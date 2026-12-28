@@ -1014,6 +1014,7 @@ public class BridgeService extends Service {
             while (is != null && (r = is.read(buf)) > 0 && bos.size() < 8192) bos.write(buf, 0, r);
             aiAlertFailCount = 0;
             aiAlertOfflineNotified = false;
+            try { BoardFloatOverlay.onBoardReachability(app, true); } catch (Throwable ignored) {}
             JSONObject j = new JSONObject(new String(bos.toByteArray(), StandardCharsets.UTF_8));
             long seq = j.optLong("seq", 0L);
             int st = j.optInt("state", 0);
@@ -1091,6 +1092,7 @@ public class BridgeService extends Service {
                 aiAlertLastNotifKey = key;
                 aiAlertLastNotifMs = nowMs;
                 String res = postAiTaskNotificationStatic(app, st, pct, nm, md);
+                try { BoardFloatOverlay.showAiAuto(app, st, nm, md, aiAlertOpts); } catch (Throwable ignored) {}
                 NavStore.aiAlertDiag = nowHms() + " 触发提醒:" + res + " · st=" + st;
                 if (!"已发出".equals(res)) {
                     // 系统通知被挡时兜底拉起 APP，让页内醒目 AI 提醒卡第一时间可见
@@ -1215,6 +1217,7 @@ public class BridgeService extends Service {
     private static void noteAiPollFailureStatic(Context app, String why) {
         if (app == null) return;
         aiAlertFailCount++;
+        try { BoardFloatOverlay.onBoardReachability(app, false); } catch (Throwable ignored) {}
         NavStore.aiAlertDiag = nowHms() + " " + why + " (连续失败 " + aiAlertFailCount + ") · " + notifStatusText(app);
         if (aiAlertFailCount >= 8 && !aiAlertOfflineNotified) {
             aiAlertOfflineNotified = true;

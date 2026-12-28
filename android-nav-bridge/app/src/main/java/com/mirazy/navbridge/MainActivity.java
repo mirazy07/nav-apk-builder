@@ -752,6 +752,39 @@ public class MainActivity extends Activity {
         aiDiagRow.addView(bAiTestNotif, weightLp());
         aiDiagRow.addView(bAiNotifSet, weightLp());
         cAiMon.addView(aiDiagRow, rowLp());
+        LinearLayout floatRow = new LinearLayout(this);
+        Button btnFloatTog = mkBtn(BoardFloatOverlay.isEnabled(this) ? "马里奥悬浮提醒：开" : "马里奥悬浮提醒：关",
+                BoardFloatOverlay.isEnabled(this) ? UiKit.GREEN : UiKit.GLASS, 13);
+        Button btnFloatPerm = mkBtn("授权悬浮窗/试看动画", UiKit.ACCENT, 13);
+        floatRow.addView(btnFloatTog, weightLp());
+        floatRow.addView(btnFloatPerm, weightLp());
+        cAiMon.addView(floatRow, rowLp());
+        cAiMon.addView(UiKit.hint(this, "板子连上或 AI 有提醒/确认时（APP 在后台、其他应用上层）弹出像素马里奥顶金币/顶砖块悬浮卡片，几秒自动消失、点卡片直达确认、点右上角×关闭。首次使用需点右侧按钮授予「显示在其他应用上层」权限。"));
+        btnFloatTog.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                boolean on = !BoardFloatOverlay.isEnabled(MainActivity.this);
+                BoardFloatOverlay.setEnabled(MainActivity.this, on);
+                Button b = (Button) v;
+                b.setText(on ? "马里奥悬浮提醒：开" : "马里奥悬浮提醒：关");
+                if (on && !BoardFloatOverlay.hasOverlayPermission(MainActivity.this)) {
+                    try { startActivity(BoardFloatOverlay.overlayPermIntent(MainActivity.this)); } catch (Throwable ignored) {}
+                    toast("请开启「显示在其他应用上层」权限");
+                } else {
+                    toast(on ? "已开启后台悬浮提醒动画" : "已关闭悬浮提醒动画");
+                }
+            }
+        });
+        btnFloatPerm.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                if (!BoardFloatOverlay.hasOverlayPermission(MainActivity.this)) {
+                    try { startActivity(BoardFloatOverlay.overlayPermIntent(MainActivity.this)); } catch (Throwable t) { toast("请到系统设置开启悬浮窗权限"); }
+                    toast("授权后回来再点「授权悬浮窗/试看动画」即可预览");
+                } else {
+                    BoardFloatOverlay.showPreview(MainActivity.this);
+                    toast("悬浮动画已弹出；切到桌面可看到完整像素马里奥顶金币效果");
+                }
+            }
+        });
         LinearLayout aiPushRow = new LinearLayout(this);
         btnAiPushWorking = mkBtn("开工推送：开", UiKit.GREEN, 13);
         btnAiPushIdle = mkBtn("无任务推送：开", UiKit.GREEN, 13);
@@ -2010,6 +2043,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        NavStore.appInForeground = true;
         try { BridgeService.startAiAlertLoopStatic(getApplicationContext()); } catch (Throwable ignored) {}
         try { if (sdkMapView != null) sdkMapView.onResume(); } catch (Throwable ignored) {}
         uiHandler.removeCallbacks(ticker);
@@ -4442,6 +4476,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
+        NavStore.appInForeground = false;
         try { if (sdkMapView != null) sdkMapView.onPause(); } catch (Throwable ignored) {}
         uiHandler.removeCallbacks(ticker);
         super.onPause();
