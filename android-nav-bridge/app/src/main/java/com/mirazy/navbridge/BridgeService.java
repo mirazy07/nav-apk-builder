@@ -309,6 +309,7 @@ public class BridgeService extends Service {
 
     public void enterSdkNavMode() {
         currentTracker = null;
+        clearNavGuideNotif();
         ensureLoopsRunning();
     }
 
@@ -1820,7 +1821,7 @@ public class BridgeService extends Service {
             pushBle(turn, dist, road, eta, hdg, routeXY, routePairs, roadsJson, t0);
         }
 
-        maybeUpdateNavGuide(tr, turn, dist, road, out.arrived);
+        maybeUpdateNavGuide(tr, turn, dist, road, "arrive".equals(turn));
     }
 
     /** v3.32 只保留指路信息：导航到<目的地> · 前方多少米怎么转；不再出现蓝牙/推送次数。 */
