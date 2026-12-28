@@ -171,6 +171,52 @@ public class BridgeService extends Service {
         try { callWatcher = new CallWatcher(); callWatcher.start(this); } catch (Throwable ignored) {}
         try { carBcReg = new AmapCarBroadcast(); carBcReg.start(this); } catch (Throwable ignored) {}
         try { startAiAlertLoop(); } catch (Throwable ignored) {}
+        try { startLanDiscover(); } catch (Throwable ignored) {}
+    }
+
+    // v3.30：UDP 自动发现副屏与电脑 8767 服务，换 WiFi / 换电脑网络无需改固件与手动 IP
+    private void startLanDiscover() {
+        new Thread(new Runnable() {
+            @Override public void run() {
+                while (true) {
+                    try {
+                        java.net.DatagramSocket ds = new java.net.DatagramSocket();
+                        ds.setBroadcast(true);
+                        ds.setSoTimeout(600);
+                        byte[] q = "NAV_DISCOVER".getBytes(StandardCharsets.UTF_8);
+                        java.net.InetAddress bcast = java.net.InetAddress.getByName("255.255.255.255");
+                        ds.send(new java.net.DatagramPacket(q, q.length, bcast, 8769));
+                        ds.send(new java.net.DatagramPacket(q, q.length, bcast, 8768));
+                        long t0 = System.currentTimeMillis();
+                        String board = null, svc = null;
+                        while (System.currentTimeMillis() - t0 < 1500) {
+                            try {
+                                byte[] buf = new byte[256];
+                                java.net.DatagramPacket p = new java.net.DatagramPacket(buf, buf.length);
+                                ds.receive(p);
+                                String s = new String(p.getData(), 0, p.getLength(), StandardCharsets.UTF_8);
+                                if (s.startsWith("NAV_BOARD=") && board == null) board = s.substring(10).trim();
+                                else if (s.startsWith("NAV_SERVICE=") && svc == null) svc = s.substring(12).trim();
+                            } catch (java.net.SocketTimeoutException te) { break; }
+                        }
+                        ds.close();
+                        if (board != null && board.startsWith("http://") && !board.equals("http://" + boardIp + ":" + boardPort)) {
+                            applyBoardAddr(board);
+                            getSharedPreferences("navbridge", MODE_PRIVATE).edit().putString("board_ip", boardIp).apply();
+                        }
+                        if (svc != null && svc.startsWith("http://")) {
+                            String target = board != null ? board : ("http://" + boardIp + ":" + boardPort);
+                            String u = target + "/aiconfig?url=" + java.net.URLEncoder.encode(svc, "UTF-8");
+                            HttpURLConnection c = (HttpURLConnection) new URL(u).openConnection(Proxy.NO_PROXY);
+                            c.setConnectTimeout(1200); c.setReadTimeout(1200);
+                            c.getResponseCode();
+                            c.disconnect();
+                        }
+                    } catch (Throwable ignored) {}
+                    try { Thread.sleep(60000); } catch (InterruptedException ie) { return; }
+                }
+            }
+        }, "lan_disc").start();
     }
 
     private static volatile android.content.Context sAppCtxStatic = null;
@@ -1817,6 +1863,31 @@ public class BridgeService extends Service {
             }
             JSONArray sendRoads = sliceRoads(roadsJson, Math.max(0, keep));
             j.put("roads", sendRoads);
+
+            // v3.30 副屏收藏点标记：下发相对当前车位的东/北米坐标（名字仍由手机编辑/反推导航）
+            try {
+                org.json.JSONArray favArr = new org.json.JSONArray();
+                String favJson = getSharedPreferences("map_favs_v2", MODE_PRIVATE).getString("[]", "[]");
+                org.json.JSONArray favs = new org.json.JSONArray(favJson);
+                if (NavStore.hasGps && NavStore.lat != 0.0) {
+                    double[] cg = ChinaCoord.wgsToGcj(NavStore.lon, NavStore.lat);
+                    double clat = cg[1], clon = cg[0];
+                    double mLon = 111320.0 * Math.cos(Math.toRadians(clat));
+                    for (int k = 0; k < favs.length() && k < 8; k++) {
+                        org.json.JSONObject o = favs.optJSONObject(k);
+                        if (o == null) continue;
+                        double dx = (o.optDouble("lon", 0.0) - clon) * mLon;
+                        double dy = (o.optDouble("lat", 0.0) - clat) * 110574.0;
+                        if (Math.abs(dx) > 4000 || Math.abs(dy) > 4000) continue;
+                        org.json.JSONObject fo = new org.json.JSONObject();
+                        fo.put("n", o.optString("name", "收藏"));
+                        fo.put("x", Math.round(dx));
+                        fo.put("y", Math.round(dy));
+                        favArr.put(fo);
+                    }
+                }
+                j.put("favs", favArr);
+            } catch (Throwable ignored) {}
 
             if (tickCounter == 1 || tickCounter % 6 == 0) {
                 final String ajs = g_areasCache.toString();
