@@ -105,10 +105,8 @@ public class BoardFloatOverlay {
             sConnFailStreak = 0;
             if (!sWasBoardConn) {
                 sWasBoardConn = true;
-                if (now - sLoopStartMs > 8000L && now - sLastConnPopMs > 60000L) {
-                    sLastConnPopMs = now;
-                    showConnectAuto(ctx);
-                }
+                // v3.32 只保留 AI 与导航重要提醒：连接报到不再自动弹悬浮卡片
+                sLastConnPopMs = now;
             }
         } else {
             sConnFailStreak++;

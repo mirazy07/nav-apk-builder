@@ -795,7 +795,7 @@ public class MainActivity extends Activity {
         refreshAiPushBtns();
         btnAiPushWorking.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
-                boolean on = !sp.getBoolean("ai_push_working", true);
+                boolean on = !sp.getBoolean("ai_push_working", false);
                 sp.edit().putBoolean("ai_push_working", on).apply();
                 refreshAiPushBtns();
             }
@@ -865,7 +865,7 @@ public class MainActivity extends Activity {
         setCardTitle(c2, "高德 Web 服务 Key（选填）"); makeDropdown(c2, true);
         setCardTitle(cW, "天气与空气质量 · 和风 API（选填）"); makeDropdown(cW, true);
         setCardTitle(cDev, "开发者选项 · 诊断与调试"); makeDropdown(cDev, true);
-        setCardTitle(cAiMon, "AI 提醒 · 高级设置（默认无需操作）"); makeDropdown(cAiMon, true);
+        setCardTitle(cAiMon, "AI 提醒 · 高级设置"); makeDropdown(cAiMon, true);
         LinearLayout cCfg = findCardBody(root1, "副屏显示与地图设置");
         if (cCfg != null) {
             setCardTitle(cCfg, "副屏显示与地图设置（风格 / 视角 / 走过的路线 / 图层）");
@@ -893,7 +893,10 @@ public class MainActivity extends Activity {
         // AI 提醒卡与自检卡固定置顶「副屏道具」首行（第一优先，通知点开第一时间可见）
         try {
             if (cAiMon != null) repositionCard(cAiMon, root1, 0);
-            if (aiAlertCard != null && root1 != null) root1.addView(aiAlertCard, 0);
+            if (aiAlertCard != null && root0 != null) {
+                if (aiAlertCard.getParent() instanceof ViewGroup) ((ViewGroup) aiAlertCard.getParent()).removeView(aiAlertCard);
+                root0.addView(aiAlertCard, Math.min(1, root0.getChildCount()));
+            }
             if (appMusicCardRef != null && root1 != null) repositionCard(appMusicCardRef, root1, 1);
             if (root1 != null) {
                 for (int i = 0; i < root1.getChildCount(); i++) {
@@ -973,7 +976,7 @@ public class MainActivity extends Activity {
     }
 
     private void refreshAiPushBtns() {
-        boolean pw = sp.getBoolean("ai_push_working", true);
+        boolean pw = sp.getBoolean("ai_push_working", false);
         boolean pi = sp.getBoolean("ai_push_idle", false);
         if (btnAiPushWorking != null) recolorButton(btnAiPushWorking, "开工推送：" + (pw ? "开" : "关"), pw ? UiKit.GREEN : UiKit.GLASS);
         if (btnAiPushIdle != null) recolorButton(btnAiPushIdle, "无任务推送：" + (pi ? "开" : "关"), pi ? UiKit.GREEN : UiKit.GLASS);
@@ -982,7 +985,7 @@ public class MainActivity extends Activity {
     private void handleOpenAiAlertIntent(Intent in) {
         if (in == null || !in.getBooleanExtra("open_ai_alert", false)) return;
         try { in.removeExtra("open_ai_alert"); } catch (Throwable ignored) {}
-        selectTab(1); // AI 提醒卡与自检卡在「副屏道具」首行，直达可见
+        selectTab(0); // AI 确认选项卡在「闯关导航」首页首屏（马里奥头图正下方），点通知直达
         aiAlertDismissedSeq = 0L;
         try { sp.edit().putLong("ai_alert_dismiss_seq", -1L).apply(); } catch (Throwable ignored) {}
         updateAiAlertCard();
@@ -990,6 +993,7 @@ public class MainActivity extends Activity {
             aiAlertCard.post(new Runnable() {
                 @Override public void run() {
                     try {
+                        if (sv0 != null) sv0.scrollTo(0, 0);
                         aiAlertCard.requestRectangleOnScreen(new android.graphics.Rect(0, 0, aiAlertCard.getWidth(), aiAlertCard.getHeight()), true);
                     } catch (Throwable ignored) {}
                 }
@@ -2044,6 +2048,14 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         NavStore.appInForeground = true;
+        try {
+            if (ipInput != null && !ipInput.hasFocus()) {
+                String freshIp = BridgeService.liveBoardIp(this);
+                if (freshIp != null && freshIp.length() > 0 && !freshIp.equals(ipInput.getText().toString().trim())) {
+                    ipInput.setText(freshIp);
+                }
+            }
+        } catch (Throwable ignored) {}
         try { BridgeService.startAiAlertLoopStatic(getApplicationContext()); } catch (Throwable ignored) {}
         try { if (sdkMapView != null) sdkMapView.onResume(); } catch (Throwable ignored) {}
         uiHandler.removeCallbacks(ticker);
@@ -2214,7 +2226,7 @@ public class MainActivity extends Activity {
                 // 新的待确认弹窗出现时，自动把 APP 带到确认卡，方便在手机上直接点选
                 if (aiAutoFocusSeq != seq) {
                     aiAutoFocusSeq = seq;
-                    selectTab(1);
+                    selectTab(0);
                     aiAlertCard.post(new Runnable() {
                         @Override public void run() {
                             try { aiAlertCard.requestRectangleOnScreen(
@@ -4253,10 +4265,27 @@ public class MainActivity extends Activity {
     }
 
     private String boardHost() {
-        String raw = ipInput != null ? ipInput.getText().toString().trim() : "";
-        if (raw.length() == 0) raw = sp.getString("board_ip", "192.168.88.181");
-        raw = raw.replace("http://", "").replace("https://", "");
-        return raw.contains(":") ? raw : (raw + ":8080");
+        // v3.32 修收音机/远程按钮「连不上副屏 WiFi」：优先用 BridgeService 自动发现/正在连的真实板子 IP，
+        // 不再死读 onCreate 时初始化后就过期的 ipInput 旧文本；同步刷新显示与持久化值。
+        String raw = BridgeService.liveBoardIp(this);
+        if (raw == null || raw.trim().length() == 0) raw = ipInput != null ? ipInput.getText().toString().trim() : "";
+        raw = raw.replace("http://", "").replace("https://", "").trim();
+        int slash = raw.indexOf('/');
+        if (slash >= 0) raw = raw.substring(0, slash);
+        final String hostOnly = raw;
+        if (ipInput != null) {
+            try {
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        if (!ipInput.hasFocus()) {
+                            String cur = ipInput.getText().toString().trim();
+                            if (!cur.equals(hostOnly) && !cur.equals(hostOnly + ":8080")) ipInput.setText(hostOnly);
+                        }
+                    }
+                });
+            } catch (Throwable ignored) {}
+        }
+        return hostOnly.contains(":") ? hostOnly : (hostOnly + ":8080");
     }
 
     private void doBoardGet(final String path, final String okMsg) {

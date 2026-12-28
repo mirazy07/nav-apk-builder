@@ -70,7 +70,9 @@ public class BridgeService extends Service {
     public static final String ACTION_AI_ALERT_DONE = "com.mirazy.navbridge.AI_ALERT_DONE";
     public static final String ACTION_AI_PICK = "com.mirazy.navbridge.AI_PICK";
 
-    private static final String CH_ID = "nav_bridge_ch";
+    private static final String CH_ID = "nav_bridge_silent_min_v2";
+    private static final String NAV_GUIDE_CH = "nav_guidance_low_v1"; // v3.32 导航指路专用静默渠道
+    private static final int NAV_GUIDE_ID = 4107; // v3.32 换全新渠道 ID 以突破系统已锁定的旧 LOW 重要性
     private static final int NOTIF_ID = 2002;
 
     /** 当前激活的路线推进器（由 MainActivity 算路成功后注入，服务循环内读取） */
@@ -163,7 +165,7 @@ public class BridgeService extends Service {
         activeInstance = this;
         sAppCtxStatic = getApplicationContext();
         sBoardPortStatic = boardPort;
-        startFg("探路先锋服务运行中");
+        startFg("后台服务运行中");
         try {
             PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
             if (pm != null) {
@@ -783,7 +785,7 @@ public class BridgeService extends Service {
     public void kickBleScan() {
         transport = "ble";
         NavStore.transport = "ble";
-        try { startFg("正在扫描/连接副屏蓝牙"); } catch (Throwable ignored) {}
+        try { startFg("后台服务运行中"); } catch (Throwable ignored) {}
         ensureBleClient();
         if (bleClient != null) bleClient.forceRescan();
     }
@@ -810,6 +812,18 @@ public class BridgeService extends Service {
         boardIp = h;
         boardPort = port;
         sBoardPortStatic = port;
+        // v3.32：自动发现/连接到的最新板子 IP 同步写回配置，供 MainActivity 收音机/徽章/远程按钮使用
+        getSharedPreferences("navbridge", MODE_PRIVATE).edit().putString("board_ip", boardIp).apply();
+    }
+
+    public static String liveBoardIp(Context ctx) {
+        BridgeService s = activeInstance;
+        if (s != null && s.boardIp != null && s.boardIp.trim().length() > 0) return s.boardIp.trim();
+        if (ctx != null) {
+            String p = ctx.getSharedPreferences("navbridge", Context.MODE_PRIVATE).getString("board_ip", "");
+            if (p != null && p.trim().length() > 0) return p.trim();
+        }
+        return "192.168.88.181";
     }
 
     @Override
@@ -899,6 +913,7 @@ public class BridgeService extends Service {
         } catch (Throwable ignored) {}
         try { postWifiStop(); } catch (Throwable ignored) {}
         NavStore.navSessionActive = false;
+        clearNavGuideNotif();
         NavStore.lastPushMsg = "导航已结束（副屏回横屏桌面；音乐与蓝牙后台继续运行）";
         currentTracker = null;
         smoothValid = false;
@@ -1054,7 +1069,7 @@ public class BridgeService extends Service {
             if (st != 1 && st != 3) {
                 boolean notified = false;
                 if (st == 2) {
-                    boolean pushWorking = sp.getBoolean("ai_push_working", true);
+                    boolean pushWorking = sp.getBoolean("ai_push_working", false);
                     String taskKey = nm != null ? nm : "";
                     if (pushWorking && (!taskKey.equals(aiAlertLastWorkNotifTask)) && (nowMs - aiAlertLastWorkNotifMs > 45000L)) {
                         aiAlertLastWorkNotifTask = taskKey;
@@ -1221,8 +1236,7 @@ public class BridgeService extends Service {
         NavStore.aiAlertDiag = nowHms() + " " + why + " (连续失败 " + aiAlertFailCount + ") · " + notifStatusText(app);
         if (aiAlertFailCount >= 8 && !aiAlertOfflineNotified) {
             aiAlertOfflineNotified = true;
-            postAiCustomNotificationStatic(app, 4106, AI_PROG_CH, "AI 任务进度提醒", false,
-                    "AI 状态检测失联提醒", "连续约 40 秒未拉到副屏 AI 状态：请检查手机与副屏同一 Wi-Fi，以及电脑 8766 监控脚本是否在运行。", 0xFFFF8A00);
+            // v3.32 只保留重要 AI 确认/完成通知：副屏失联仅记诊断状态，不弹系统通知打扰
         }
     }
 
@@ -1346,11 +1360,16 @@ public class BridgeService extends Service {
         }
     }
 
+    private long lastNavGuideMs = 0L;
+    private boolean navGuideShowing = false;
+
     private void startFg(String text) {
         try {
             NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
             if (Build.VERSION.SDK_INT >= 26 && nm != null) {
-                nm.createNotificationChannel(new NotificationChannel(CH_ID, "导航推送", NotificationManager.IMPORTANCE_LOW));
+                NotificationChannel fgCh = new NotificationChannel(CH_ID, "后台运行（静默保活）", NotificationManager.IMPORTANCE_MIN);
+            fgCh.setShowBadge(false);
+            nm.createNotificationChannel(fgCh);
             }
             Intent piIntent = new Intent(this, MainActivity.class);
             PendingIntent pi = PendingIntent.getActivity(this, 0, piIntent,
@@ -1396,7 +1415,7 @@ public class BridgeService extends Service {
     }
 
     private void ensureLoopsRunning() {
-        startFg("副屏导航服务运行中 · 通道 " + ("ble".equals(transport) ? "BLE 蓝牙" : "WiFi"));
+        startFg("后台服务运行中");
         startLocationUpdates();
         NavStore.bridgeRunning = true;
         if ("ble".equals(transport)) {
@@ -1801,8 +1820,57 @@ public class BridgeService extends Service {
             pushBle(turn, dist, road, eta, hdg, routeXY, routePairs, roadsJson, t0);
         }
 
-        String modeLabel = "ble".equals(transport) ? "BLE蓝牙" : "WiFi";
-        startFg(modeLabel + " · 已推送 " + NavStore.pushOk + " 次 · " + turn + " " + dist + "m");
+        maybeUpdateNavGuide(tr, turn, dist, road, out.arrived);
+    }
+
+    /** v3.32 只保留指路信息：导航到<目的地> · 前方多少米怎么转；不再出现蓝牙/推送次数。 */
+    private void maybeUpdateNavGuide(AmapNav.Tracker tr, String turn, int dist, String road, boolean arrived) {
+        if (!NavStore.navSessionActive || tr == null || tr.plan == null) {
+            clearNavGuideNotif();
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (now - lastNavGuideMs < 4000L) return;
+        lastNavGuideMs = now;
+        try {
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            if (Build.VERSION.SDK_INT >= 26) {
+                NotificationChannel ch = new NotificationChannel(NAV_GUIDE_CH, "导航指路提醒", NotificationManager.IMPORTANCE_LOW);
+                ch.setShowBadge(false);
+                ch.enableVibration(false);
+                ch.setSound(null, null);
+                nm.createNotificationChannel(ch);
+            }
+            String dest = (tr.plan.name != null && tr.plan.name.trim().length() > 0) ? tr.plan.name.trim() : "目的地";
+            String act = arrived ? "即将到达目的地" : ("前方 " + Math.max(0, dist) + " 米 " + turnCn(turn));
+            String line = (road != null && road.length() > 0) ? (act + " · " + road) : act;
+            String rem = smoothRemM > 0 ? (" · 全程剩余 " + String.format(java.util.Locale.US, "%.1f", smoothRemM / 1000.0) + " 公里") : "";
+            Intent piIntent = new Intent(this, MainActivity.class);
+            PendingIntent pi = PendingIntent.getActivity(this, 1, piIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            Notification.Builder b = Build.VERSION.SDK_INT >= 26
+                    ? new Notification.Builder(this, NAV_GUIDE_CH) : new Notification.Builder(this);
+            Notification n = b.setContentTitle("导航到 " + dest)
+                    .setContentText(line)
+                    .setStyle(new Notification.BigTextStyle().bigText(line + rem))
+                    .setSmallIcon(R.drawable.ic_stat_mario)
+                    .setContentIntent(pi)
+                    .setOnlyAlertOnce(true)
+                    .setOngoing(true)
+                    .build();
+            nm.notify(NAV_GUIDE_ID, n);
+            navGuideShowing = true;
+        } catch (Throwable ignored) {}
+    }
+
+    private void clearNavGuideNotif() {
+        if (!navGuideShowing) return;
+        navGuideShowing = false;
+        try {
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) nm.cancel(NAV_GUIDE_ID);
+        } catch (Throwable ignored) {}
     }
 
     private void pushBle(String turn, int dist, String road, String eta, float hdg,
@@ -2558,6 +2626,7 @@ public class BridgeService extends Service {
         } catch (Exception ignored) {}
         try { if (bleClient != null) { bleClient.shutdown(); bleClient = null; } } catch (Throwable ignored) {}
         try { if (wakeLock != null && wakeLock.isHeld()) wakeLock.release(); } catch (Throwable ignored) {}
+        clearNavGuideNotif();
         super.onDestroy();
     }
 
