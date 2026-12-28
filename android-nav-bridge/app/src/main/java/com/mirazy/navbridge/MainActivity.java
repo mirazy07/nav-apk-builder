@@ -182,8 +182,8 @@ public class MainActivity extends Activity {
         tabBar.setGravity(Gravity.CENTER_VERTICAL);
         tabBar.setBackgroundColor(0xFF2A1608);
         tabBar.setPadding(dp(10), dp(7), dp(10), dp(10));
-        String[] tabNames = {"闯关导航", "其他功能", "高德与地图"};
-        for (int ti = 0; ti < 3; ti++) {
+        String[] tabNames = {"闯关导航", "其他功能"};
+        for (int ti = 0; ti < 2; ti++) {
             final int idx = ti;
             LinearLayout pill = new LinearLayout(this);
             pill.setOrientation(LinearLayout.HORIZONTAL);
@@ -413,6 +413,18 @@ public class MainActivity extends Activity {
         marioDash = new UiKit.MarioDashView(this);
         cDash.addView(marioDash);
         cDash.addView(UiKit.hint(this, "金币提示：第一次使用请依次点「扫描并连接副屏蓝牙」→「开始导航」；想直接镜像高德 App 导航就开启下方的「高德App同步」。"));
+        // ⑦ 实时运行状态
+        LinearLayout cSt = UiKit.card(this, root, "实时运行状态", 7);
+        statusText = new TextView(this);
+        statusText.setTextSize(12.5f);
+        statusText.setTypeface(UiKit.font(false));
+        statusText.setLineSpacing(0, 1.25f);
+        statusText.setTextColor(UiKit.TEXT_MID);
+        statusText.setBackground(UiKit.shapeStroke(UiKit.CREAM_LIGHT, UiKit.BORDER, dp(8), 2));
+        statusText.setPadding(dp(12), dp(12), dp(12), dp(12));
+        statusText.setLayoutParams(fullLp());
+        cDash.addView(statusText);
+
 
         // ② 高德 Key（归入「导航设置」Tab）
         root = root2;
@@ -443,25 +455,7 @@ public class MainActivity extends Activity {
         root = root0;
         LinearLayout c3 = UiKit.card(this, root, "高德同步与一键导航（已选终点直接可用）", 3);
         destCard = c3;
-        LinearLayout mRow = new LinearLayout(this);
-        btnCar = mkBtn("驾车", UiKit.GLASS, 13);
-        btnWalk = mkBtn("步行", UiKit.GLASS, 13);
-        btnBike = mkBtn("骑行", UiKit.GLASS, 13);
-        btnMotor = mkBtn("摩托", UiKit.GLASS, 13);
-        mRow.addView(btnCar, weightLp());
-        mRow.addView(btnWalk, weightLp());
-        mRow.addView(btnBike, weightLp());
-        mRow.addView(btnMotor, weightLp());
-        c3.addView(mRow, rowLp());
-        c3.addView(UiKit.hint(this, "默认驾车优先；算路失败可自动降级摩托/自行车，也可点上方手动指定出行方式。"));
-        btnBike.setVisibility(View.VISIBLE);
-        btnMotor.setVisibility(View.VISIBLE);
-        refreshModeButtons();
-        btnBike.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { setMode("bike"); } });
-        btnCar.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { setMode("car"); } });
-        btnWalk.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { setMode("walk"); } });
-        btnMotor.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { setMode("motor"); } });
-
+        c3.addView(UiKit.hint(this, "出行方式在首页「手机选路全览」统一选择；此处负责反推高德导航与高德 App 同步自检。"));
         btnMirror = mkBtn("", UiKit.GLASS, 14);
         btnMirror.setLayoutParams(btnLp());
         c3.addView(btnMirror);
@@ -636,6 +630,20 @@ public class MainActivity extends Activity {
         quickRow.addView(bPush3D, weightLp());
         quickRow.addView(bOpenAi, weightLp());
         c3.addView(quickRow);
+        LinearLayout a11yRow = new LinearLayout(this);
+        Button bA11y = swBtn(a11yRow, "去开启无障碍读屏（高德同步第二数据源）", UiKit.GREEN, 1);
+        c3.addView(a11yRow, rowLp());
+        bA11y.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                try {
+                    startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                    toast("请在无障碍列表找到「探路先锋无障碍读屏」并打开，返回后 1.5s 节流读高德控件");
+                } catch (Throwable t) {
+                    toast("请手动进入系统设置 → 无障碍，开启「探路先锋无障碍读屏」");
+                }
+            }
+        });
+        mirrorExtraText = swInfo(c3, "", UiKit.TEXT_MID);
         bPush3D.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 sendServiceAction(BridgeService.ACTION_PUSH_MAP_NOW, null, true);
@@ -730,73 +738,6 @@ public class MainActivity extends Activity {
         root = root1;
         pageHeaderWithDev(root, "副屏设置", "亮度 · 12 套主题色块 · 地图图层 · 走过路线 · 音乐遥控（只借鉴交互，保留曜石黑微光风格）");
         buildBoardConfigCard();
-        LinearLayout cMu = UiKit.card(this, root, "音乐遥控 · 副屏只显示与遥控，喇叭不放歌", 6);
-        Button bMusicPerm = mkBtn("开启音乐读取权限（通知使用权，听歌名封面必开）", UiKit.ACCENT, 14);
-        bMusicPerm.setLayoutParams(btnLp());
-        cMu.addView(bMusicPerm);
-        bMusicPerm.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { openNotifAccessSettings(); }
-        });
-
-        Button bMusicTest = mkBtn("立即读取手机当前歌曲（自测歌名封面歌词）", UiKit.GREEN, 14);
-        bMusicTest.setLayoutParams(btnLp());
-        cMu.addView(bMusicTest);
-        bMusicTest.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                MediaBridge.refresh(MainActivity.this, new android.content.ComponentName(MainActivity.this, NavNotificationListener.class));
-                if (NavStore.musicTitle.length() > 0) {
-                    toast("读到歌曲：" + NavStore.musicTitle + " - " + NavStore.musicArtist + (NavStore.musicPlaying ? "（播放中）" : "（暂停）"));
-                } else {
-                    toast("未读到歌曲：" + MediaBridge.lastDiag);
-                }
-                refreshStatus();
-            }
-        });
-
-        Button bMusicPushWake = mkBtn("推送当前歌曲到副屏并强制唤醒音乐页", Color.rgb(22,132,232), 14);
-        bMusicPushWake.setLayoutParams(btnLp());
-        cMu.addView(bMusicPushWake);
-        bMusicPushWake.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                MediaBridge.refresh(MainActivity.this, new android.content.ComponentName(MainActivity.this, NavNotificationListener.class));
-                BridgeService.pushMusicOverWifiNow(MainActivity.this, true);
-                BridgeService.ensureServiceAwake(MainActivity.this);
-                if (NavStore.musicTitle.length() > 0) {
-                    toast("正在推送到副屏并唤醒：" + NavStore.musicTitle + "\n" + BridgeService.lastMusicWifiDiag);
-                } else {
-                    toast("暂未读到歌曲名：" + MediaBridge.lastDiag + "\n若手机正在放歌，请先开启「通知使用权」或打开一次音乐App");
-                }
-            }
-        });
-
-        LinearLayout muCtlRow = new LinearLayout(this);
-        Button bPrev = mkBtn("上一首", UiKit.GLASS, 13);
-        Button bTog = mkBtn("播放/暂停", UiKit.ACCENT, 13);
-        Button bNext = mkBtn("下一首", UiKit.GLASS, 13);
-        muCtlRow.addView(bPrev, weightLp());
-        muCtlRow.addView(bTog, weightLp());
-        muCtlRow.addView(bNext, weightLp());
-        cMu.addView(muCtlRow);
-        bPrev.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { testMusicCmd(MediaBridge.CMD_PREV); } });
-        bTog.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { testMusicCmd(MediaBridge.CMD_TOGGLE); } });
-        bNext.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { testMusicCmd(MediaBridge.CMD_NEXT); } });
-
-        Button bOpenPlayer = mkBtn("拉起手机当前音乐 App（副屏点封面也可触发）", UiKit.GLASS, 13);
-        bOpenPlayer.setLayoutParams(btnLp());
-        cMu.addView(bOpenPlayer);
-        bOpenPlayer.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { testMusicCmd(MediaBridge.CMD_OPEN_APP); }
-        });
-        LinearLayout volRow = new LinearLayout(this);
-        Button bVolDown = mkBtn("音量 -（调手机）", UiKit.GLASS, 13);
-        Button bVolUp = mkBtn("音量 +（调手机）", UiKit.GLASS, 13);
-        volRow.addView(bVolDown, weightLp());
-        volRow.addView(bVolUp, weightLp());
-        cMu.addView(volRow, rowLp());
-        bVolDown.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { testMusicCmd(MediaBridge.CMD_VOL_DOWN); } });
-        bVolUp.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { testMusicCmd(MediaBridge.CMD_VOL_UP); } });
-        cMu.addView(UiKit.hint(this, "音乐只从手机或车载蓝牙发声，副屏喇叭不外放歌曲（避免小喇叭音质差）。副屏只同步显示封面/歌名/歌手/歌词/进度并遥控：三个圆钮上一首/播放暂停/下一首，左右滑封面切歌，点封面播放暂停，点歌名/歌手反向拉起手机播放器；音量 +/- 与底部音量条直接调「手机媒体音量」，副屏弹出中央毛玻璃音量表盘。歌词来自媒体会话或通知栏歌词行（QQ音乐/网易云可在设置里开启「通知栏歌词」）。"));
-
         // AI 任务提醒自检（与 StopWatch 基座一致的 UiKit.card + mkBtn + weightLp，不自定义异色容器）
         cAiMon = UiKit.card(this, root1, "AI 任务提醒 · 状态自检", 0);
         aiDiagTv = new TextView(this);
@@ -855,18 +796,6 @@ public class MainActivity extends Activity {
             }
         });
 
-        // ⑦ 实时运行状态
-        LinearLayout cSt = UiKit.card(this, root, "实时运行状态", 7);
-        statusText = new TextView(this);
-        statusText.setTextSize(12.5f);
-        statusText.setTypeface(UiKit.font(false));
-        statusText.setLineSpacing(0, 1.25f);
-        statusText.setTextColor(UiKit.TEXT_MID);
-        statusText.setBackground(UiKit.shapeStroke(UiKit.CREAM_LIGHT, UiKit.BORDER, dp(8), 2));
-        statusText.setPadding(dp(12), dp(12), dp(12), dp(12));
-        statusText.setLayoutParams(fullLp());
-        cSt.addView(statusText);
-
         // 开发者选项卡（连点任意页面副标题 5 次显隐）
         root = root2;
         cDev = UiKit.card(this, root, "开发者选项 · 诊断与调试", 9);
@@ -903,8 +832,6 @@ public class MainActivity extends Activity {
         setCardTitle(c3, "一键导航与高德同步"); makeDropdown(c3, true);
         setCardTitle(c2, "高德 Web 服务 Key（选填）"); makeDropdown(c2, true);
         setCardTitle(cW, "天气与空气质量 · 和风 API（选填）"); makeDropdown(cW, true);
-        setCardTitle(cMu, "音乐遥控 · 副屏只显示不放歌"); makeDropdown(cMu, true);
-        setCardTitle(cSt, "实时运行状态"); makeDropdown(cSt, true);
         setCardTitle(cDev, "开发者选项 · 诊断与调试"); makeDropdown(cDev, true);
         setCardTitle(cAiMon, "AI 提醒 · 高级设置（默认无需操作）"); makeDropdown(cAiMon, true);
         LinearLayout cCfg = findCardBody(root1, "副屏显示与地图设置");
@@ -914,14 +841,23 @@ public class MainActivity extends Activity {
             repositionCard(cCfg, root0, 3); // 移到第一页「闯关导航」，下拉内可见全部 3 组开关
         }
         LinearLayout cRad = findCardBody(root1, "收音机与 MP3 播客");
-        if (cRad != null) { setCardTitle(cRad, "收音机与 MP3 播客（副屏本机外放）"); makeDropdown(cRad, false); }
+        if (cRad != null) { setCardTitle(cRad, "收音机与 MP3 播客（副屏本机外放）"); makeDropdown(cRad, true); }
         LinearLayout cBadge = findCardBody(root1, "电子徽章");
-        if (cBadge != null) { setCardTitle(cBadge, "电子徽章（下拉选槽位 / 背景 / 轮播）"); makeDropdown(cBadge, false); }
+        if (cBadge != null) { setCardTitle(cBadge, "电子徽章（下拉选槽位 / 背景 / 轮播）"); makeDropdown(cBadge, true); }
         LinearLayout cCall = findCardBody(root1, "来电横幅提醒与骑行轨迹 GPX");
         if (cCall != null) { setCardTitle(cCall, "来电横幅与骑行轨迹（少用）"); makeDropdown(cCall, true); }
         LinearLayout cMapCfg = findCardBody(root2, "高德 Android Key 与内嵌地图");
         if (cMapCfg != null) { setCardTitle(cMapCfg, "高德 Android Key 与内嵌地图"); makeDropdown(cMapCfg, true); }
         buildAppMusicCard();
+        if (appMusicCardRef != null) makeDropdown(appMusicCardRef, true);
+        // 简洁模式：原「高德与地图」页卡片全部并入「其他功能」末尾（均默认折叠）
+        if (root2 != null && root1 != null) {
+            while (root2.getChildCount() > 0) {
+                View moved = root2.getChildAt(0);
+                root2.removeViewAt(0);
+                root1.addView(moved);
+            }
+        }
         // AI 提醒卡与自检卡固定置顶「副屏道具」首行（第一优先，通知点开第一时间可见）
         try {
             if (cAiMon != null) repositionCard(cAiMon, root1, 0);
@@ -1200,9 +1136,9 @@ public class MainActivity extends Activity {
     }
 
     private void refreshModeButtons() {
-        recolorButton(btnBike, "骑行", "bike".equals(mode) ? Color.rgb(26, 127, 75) : Color.rgb(90, 100, 115));
-        recolorButton(btnCar, "驾车", "car".equals(mode) ? Color.rgb(26, 127, 75) : Color.rgb(90, 100, 115));
-        recolorButton(btnWalk, "步行", "walk".equals(mode) ? Color.rgb(26, 127, 75) : Color.rgb(90, 100, 115));
+        if (btnBike != null) recolorButton(btnBike, "骑行", "bike".equals(mode) ? Color.rgb(26, 127, 75) : Color.rgb(90, 100, 115));
+        if (btnCar != null) recolorButton(btnCar, "驾车", "car".equals(mode) ? Color.rgb(26, 127, 75) : Color.rgb(90, 100, 115));
+        if (btnWalk != null) recolorButton(btnWalk, "步行", "walk".equals(mode) ? Color.rgb(26, 127, 75) : Color.rgb(90, 100, 115));
         if (btnMotor != null) recolorButton(btnMotor, "摩托", "motor".equals(mode) ? Color.rgb(26, 127, 75) : Color.rgb(90, 100, 115));
     }
 
@@ -2103,12 +2039,12 @@ public class MainActivity extends Activity {
     }
 
     private void selectTab(int idx) {
-        if (idx < 0 || idx > 2) return;
+        if (idx < 0 || idx > 1) return;
         currentTab = idx;
         sv0.setVisibility(idx == 0 ? View.VISIBLE : View.GONE);
         sv1.setVisibility(idx == 1 ? View.VISIBLE : View.GONE);
-        sv2.setVisibility(idx == 2 ? View.VISIBLE : View.GONE);
-        for (int i = 0; i < 3; i++) {
+        sv2.setVisibility(View.GONE); // 简洁模式：原「高德与地图」项已并入「其他功能」折叠区
+        for (int i = 0; i < 2; i++) {
             if (i == idx) {
                 tabPills[i].setBackground(UiKit.shapeStroke(UiKit.PIPE_GREEN, UiKit.PIPE_DARK, dp(7), 2));
                 tabLabels[i].setTextColor(Color.WHITE);
@@ -2755,6 +2691,8 @@ public class MainActivity extends Activity {
                 if (v == btnCandModeBike) extraCandMode = "bike";
                 else if (v == btnCandModeWalk) extraCandMode = "walk";
                 else extraCandMode = "car";
+                mode = extraCandMode; // 统一出行方式：反推高德与多候选算路共用，避免重复按钮
+                sp.edit().putString("mode", mode).apply();
                 BridgeService.panelModeCode = RouteCandidates.modeCode(extraCandMode);
                 refreshCandModeBtns();
             }
@@ -2987,34 +2925,6 @@ public class MainActivity extends Activity {
         });
         repositionCard(cRad, root1, 1);
         buildBadgeCard();
-
-        // ---------- 3. 高德镜像多数据源（归位到 Tab0「闯关导航」，与选路同页） ----------
-        LinearLayout cMir = UiKit.card(this, root0, "高德同步 · 镜像与无障碍读屏", 3);
-        LinearLayout mRow1 = new LinearLayout(this);
-        Button bMirrorTg = swBtn(mRow1, "切换高德App同步", UiKit.GLASS, 1);
-        Button bMirrorFix = swBtn(mRow1, "一键修复高德同步", UiKit.ACCENT, 1);
-        cMir.addView(mRow1, rowLp());
-        bMirrorTg.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { setMirrorAmap(!NavStore.mirrorAmapEnabled); }
-        });
-        bMirrorFix.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { repairMirrorSync(); }
-        });
-        LinearLayout a11yRow = new LinearLayout(this);
-        Button bA11y = swBtn(a11yRow, "去开启无障碍读屏（高德同步第二数据源）", UiKit.GREEN, 1);
-        cMir.addView(a11yRow, rowLp());
-        bA11y.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                try {
-                    startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
-                    toast("请在无障碍列表找到「探路先锋无障碍读屏」并打开，返回后 1.5s 节流读高德控件");
-                } catch (Throwable t) {
-                    toast("请手动进入系统设置 → 无障碍，开启「探路先锋无障碍读屏」");
-                }
-            }
-        });
-        mirrorExtraText = swInfo(cMir, "", UiKit.TEXT_MID);
-        repositionCard(cMir, root0, 4); // 高德同步镜像固定在第一页「闯关导航」前段
 
         // ---------- 4. 来电提醒与骑行轨迹 GPX（Tab1） ----------
         LinearLayout cCall = UiKit.card(this, root1, "来电横幅提醒与骑行轨迹 GPX", 4);
@@ -3264,6 +3174,73 @@ public class MainActivity extends Activity {
         info.addView(appMusicLyricTv);
         row.addView(info, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         c.addView(row, rowLp());
+        LinearLayout c = UiKit.card(this, root, "音乐遥控 · 副屏只显示与遥控，喇叭不放歌", 6);
+        Button bMusicPerm = mkBtn("开启音乐读取权限（通知使用权，听歌名封面必开）", UiKit.ACCENT, 14);
+        bMusicPerm.setLayoutParams(btnLp());
+        c.addView(bMusicPerm);
+        bMusicPerm.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { openNotifAccessSettings(); }
+        });
+
+        Button bMusicTest = mkBtn("立即读取手机当前歌曲（自测歌名封面歌词）", UiKit.GREEN, 14);
+        bMusicTest.setLayoutParams(btnLp());
+        c.addView(bMusicTest);
+        bMusicTest.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                MediaBridge.refresh(MainActivity.this, new android.content.ComponentName(MainActivity.this, NavNotificationListener.class));
+                if (NavStore.musicTitle.length() > 0) {
+                    toast("读到歌曲：" + NavStore.musicTitle + " - " + NavStore.musicArtist + (NavStore.musicPlaying ? "（播放中）" : "（暂停）"));
+                } else {
+                    toast("未读到歌曲：" + MediaBridge.lastDiag);
+                }
+                refreshStatus();
+            }
+        });
+
+        Button bMusicPushWake = mkBtn("推送当前歌曲到副屏并强制唤醒音乐页", Color.rgb(22,132,232), 14);
+        bMusicPushWake.setLayoutParams(btnLp());
+        c.addView(bMusicPushWake);
+        bMusicPushWake.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                MediaBridge.refresh(MainActivity.this, new android.content.ComponentName(MainActivity.this, NavNotificationListener.class));
+                BridgeService.pushMusicOverWifiNow(MainActivity.this, true);
+                BridgeService.ensureServiceAwake(MainActivity.this);
+                if (NavStore.musicTitle.length() > 0) {
+                    toast("正在推送到副屏并唤醒：" + NavStore.musicTitle + "\n" + BridgeService.lastMusicWifiDiag);
+                } else {
+                    toast("暂未读到歌曲名：" + MediaBridge.lastDiag + "\n若手机正在放歌，请先开启「通知使用权」或打开一次音乐App");
+                }
+            }
+        });
+
+        LinearLayout muCtlRow = new LinearLayout(this);
+        Button bPrev = mkBtn("上一首", UiKit.GLASS, 13);
+        Button bTog = mkBtn("播放/暂停", UiKit.ACCENT, 13);
+        Button bNext = mkBtn("下一首", UiKit.GLASS, 13);
+        muCtlRow.addView(bPrev, weightLp());
+        muCtlRow.addView(bTog, weightLp());
+        muCtlRow.addView(bNext, weightLp());
+        c.addView(muCtlRow);
+        bPrev.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { testMusicCmd(MediaBridge.CMD_PREV); } });
+        bTog.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { testMusicCmd(MediaBridge.CMD_TOGGLE); } });
+        bNext.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { testMusicCmd(MediaBridge.CMD_NEXT); } });
+
+        Button bOpenPlayer = mkBtn("拉起手机当前音乐 App（副屏点封面也可触发）", UiKit.GLASS, 13);
+        bOpenPlayer.setLayoutParams(btnLp());
+        c.addView(bOpenPlayer);
+        bOpenPlayer.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { testMusicCmd(MediaBridge.CMD_OPEN_APP); }
+        });
+        LinearLayout volRow = new LinearLayout(this);
+        Button bVolDown = mkBtn("音量 -（调手机）", UiKit.GLASS, 13);
+        Button bVolUp = mkBtn("音量 +（调手机）", UiKit.GLASS, 13);
+        volRow.addView(bVolDown, weightLp());
+        volRow.addView(bVolUp, weightLp());
+        c.addView(volRow, rowLp());
+        bVolDown.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { testMusicCmd(MediaBridge.CMD_VOL_DOWN); } });
+        bVolUp.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { testMusicCmd(MediaBridge.CMD_VOL_UP); } });
+        c.addView(UiKit.hint(this, "音乐只从手机或车载蓝牙发声，副屏喇叭不外放歌曲（避免小喇叭音质差）。副屏只同步显示封面/歌名/歌手/歌词/进度并遥控：三个圆钮上一首/播放暂停/下一首，左右滑封面切歌，点封面播放暂停，点歌名/歌手反向拉起手机播放器；音量 +/- 与底部音量条直接调「手机媒体音量」，副屏弹出中央毛玻璃音量表盘。歌词来自媒体会话或通知栏歌词行（QQ音乐/网易云可在设置里开启「通知栏歌词」）。"));
+
         appMusicCardRef = c;
         return c;
     }
