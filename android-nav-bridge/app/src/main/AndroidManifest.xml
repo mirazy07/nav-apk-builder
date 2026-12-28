@@ -66,6 +66,11 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".RideHistoryActivity"
+            android:label="出行轨迹 · 行程记录"
+            android:exported="false" />
+
         <service
             android:name=".BridgeService"
             android:exported="false"

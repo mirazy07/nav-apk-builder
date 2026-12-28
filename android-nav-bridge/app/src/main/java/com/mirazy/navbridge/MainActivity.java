@@ -182,8 +182,8 @@ public class MainActivity extends Activity {
         tabBar.setGravity(Gravity.CENTER_VERTICAL);
         tabBar.setBackgroundColor(0xFF2A1608);
         tabBar.setPadding(dp(10), dp(7), dp(10), dp(10));
-        String[] tabNames = {"闯关导航", "其他功能"};
-        for (int ti = 0; ti < 2; ti++) {
+        String[] tabNames = {"闯关导航", "其他功能", "导航设置"};
+        for (int ti = 0; ti < 3; ti++) {
             final int idx = ti;
             LinearLayout pill = new LinearLayout(this);
             pill.setOrientation(LinearLayout.HORIZONTAL);
@@ -733,10 +733,10 @@ public class MainActivity extends Activity {
         });
         cW.addView(UiKit.hint(this, "不填任何 Key 也有完整天气：Open-Meteo 免 Key 提供温湿度、风向风力、体感、高低温、未来5小时逐小时预报、15~60分钟短时降水与 AQI。填和风 Host+Key 后额外叠加官方气象预警。板端操作：桌面下滑（或点这里打开天气页）进入，轻点屏幕在「天气主页 → 降水+AQI → 官方预警」三页循环切换，下滑或点「桌面」返回。"));
 
-        // ⑥ 音乐显示与遥控 + 副屏显示配置（归入「副屏设置」Tab）
+        // ⑥ 收音机 / 电子徽章 / 来电提醒（归入「其他功能」Tab）
         root = root1;
-        pageHeaderWithDev(root, "副屏设置", "亮度 · 12 套主题色块 · 地图图层 · 走过路线 · 音乐遥控（只借鉴交互，保留曜石黑微光风格）");
         buildBoardConfigCard();
+        root = root1;
         // AI 任务提醒自检（与 StopWatch 基座一致的 UiKit.card + mkBtn + weightLp，不自定义异色容器）
         cAiMon = UiKit.card(this, root1, "AI 任务提醒 · 状态自检", 0);
         aiDiagTv = new TextView(this);
@@ -861,16 +861,23 @@ public class MainActivity extends Activity {
         // ======= 简洁模式：主入口全部展开，次要/重复入口收进标题下拉 =======
         setCardTitle(c1, "连接副屏 · 蓝牙 / WiFi"); makeDropdown(c1, true);
         setCardTitle(cDash, "金币仪表 · 实时状态"); makeDropdown(cDash, true);
-        setCardTitle(c3, "一键导航与高德同步"); makeDropdown(c3, true);
+        // v3.34 用户定稿去掉首页高德同步大卡片：仅移除界面外壳，底层高德通知读取/推送副屏逻辑照常运行
+        try {
+            View c3Outer = (View) c3.getParent();
+            if (c3Outer != null) {
+                c3Outer.setVisibility(View.GONE);
+                if (c3Outer.getParent() instanceof ViewGroup) ((ViewGroup) c3Outer.getParent()).removeView(c3Outer);
+            }
+        } catch (Throwable ignored) {}
         setCardTitle(c2, "高德 Web 服务 Key（选填）"); makeDropdown(c2, true);
         setCardTitle(cW, "天气与空气质量 · 和风 API（选填）"); makeDropdown(cW, true);
         setCardTitle(cDev, "开发者选项 · 诊断与调试"); makeDropdown(cDev, true);
         setCardTitle(cAiMon, "AI 提醒 · 高级设置"); makeDropdown(cAiMon, true);
-        LinearLayout cCfg = findCardBody(root1, "副屏显示与地图设置");
+        LinearLayout cCfg = findCardBody(root2, "副屏显示与地图设置");
         if (cCfg != null) {
             setCardTitle(cCfg, "副屏显示与地图设置（风格 / 视角 / 走过的路线 / 图层）");
             makeDropdown(cCfg, true);
-            repositionCard(cCfg, root0, 3); // 移到第一页「闯关导航」，下拉内可见全部 3 组开关
+            repositionCard(cCfg, root2, 1); // 第三页「导航设置」：紧跟页标题
         }
         LinearLayout cRad = findCardBody(root1, "收音机与 MP3 播客");
         if (cRad != null) { setCardTitle(cRad, "收音机与 MP3 播客（副屏本机外放）"); makeDropdown(cRad, true); }
@@ -882,14 +889,7 @@ public class MainActivity extends Activity {
         if (cMapCfg != null) { setCardTitle(cMapCfg, "高德 Android Key 与内嵌地图"); makeDropdown(cMapCfg, true); }
         buildAppMusicCard();
         if (appMusicCardRef != null) makeDropdown(appMusicCardRef, true);
-        // 简洁模式：原「高德与地图」页卡片全部并入「其他功能」末尾（均默认折叠）
-        if (root2 != null && root1 != null) {
-            while (root2.getChildCount() > 0) {
-                View moved = root2.getChildAt(0);
-                root2.removeViewAt(0);
-                root1.addView(moved);
-            }
-        }
+        // v3.34 恢复第三页「导航设置」：root2 独立成页，不再并入「其他功能」
         // AI 提醒卡与自检卡固定置顶「副屏道具」首行（第一优先，通知点开第一时间可见）
         try {
             if (cAiMon != null) repositionCard(cAiMon, root1, 0);
@@ -2085,12 +2085,12 @@ public class MainActivity extends Activity {
     }
 
     private void selectTab(int idx) {
-        if (idx < 0 || idx > 1) return;
+        if (idx < 0 || idx > 2) return;
         currentTab = idx;
         sv0.setVisibility(idx == 0 ? View.VISIBLE : View.GONE);
         sv1.setVisibility(idx == 1 ? View.VISIBLE : View.GONE);
-        sv2.setVisibility(View.GONE); // 简洁模式：原「高德与地图」项已并入「其他功能」折叠区
-        for (int i = 0; i < 2; i++) {
+        sv2.setVisibility(idx == 2 ? View.VISIBLE : View.GONE);
+        for (int i = 0; i < 3; i++) {
             if (i == idx) {
                 tabPills[i].setBackground(UiKit.shapeStroke(UiKit.PIPE_GREEN, UiKit.PIPE_DARK, dp(7), 2));
                 tabLabels[i].setTextColor(Color.WHITE);
@@ -2159,7 +2159,7 @@ public class MainActivity extends Activity {
         boolean spDone = (BridgeService.aiAlertSeq > 0L
                 && sp.getLong("ai_alert_dismiss_seq", -1L) == BridgeService.aiAlertSeq
                 && sp.getInt("ai_alert_dismiss_st", -1) == st);
-        boolean show = (st == 1 || st == 3) && seq > 0L && seq != aiAlertDismissedSeq && !spDone;
+        boolean show = (st == 1 || st == 3) && seq > 0L && seq != aiAlertDismissedSeq && !spDone && !BridgeService.isAiPickedLocally();
         if (!show) { aiAlertCard.setVisibility(View.GONE); aiOptBuiltKey = ""; return; }
         if (aiAlertBuiltSeq != seq) {
             aiAlertBuiltSeq = seq;
@@ -2217,8 +2217,10 @@ public class MainActivity extends Activity {
                     ob.setAllCaps(false);
                     ob.setOnClickListener(new View.OnClickListener() {
                         @Override public void onClick(View v) {
+                            aiAlertDismissedSeq = BridgeService.aiAlertCardSeq;
+                            aiAlertCard.setVisibility(View.GONE);
                             BridgeService.sendAiPickStatic(MainActivity.this, pickIdx, BridgeService.aiAlertOptSig, lab);
-                            toast("已提交选择：" + lab);
+                            toast("已选择：" + lab);
                         }
                     });
                     row.addView(ob, weightLp());
@@ -2354,7 +2356,7 @@ public class MainActivity extends Activity {
     }
 
     private void buildBoardConfigCard() {
-        LinearLayout cCfg = UiKit.card(this, root1, "副屏显示与地图设置 · 即时生效", 0);
+        LinearLayout cCfg = UiKit.card(this, root2, "副屏显示与地图设置 · 即时生效", 0);
         // 1. 亮度
         int savedBr = sp.getInt("cfg_bri", -1);
         briValueLbl = new TextView(this);
@@ -2699,6 +2701,193 @@ public class MainActivity extends Activity {
         repositionCard(body, root0, 2);
     }
 
+    private TextView rideStatusText = null;
+
+    private void buildRideCard() {
+        RideRecorder.init(this);
+        LinearLayout cRide = UiKit.card(this, root0, "出行轨迹 · 行程记录", 2);
+        rideStatusText = new TextView(this);
+        rideStatusText.setTextSize(13);
+        rideStatusText.setTypeface(UiKit.font(true));
+        rideStatusText.setTextColor(UiKit.GREEN);
+        rideStatusText.setPadding(0, dp(4), 0, dp(2));
+        rideStatusText.setText(RideRecorder.status());
+        cRide.addView(rideStatusText);
+        cRide.addView(UiKit.hint(this, "真实导航、巡航自动记录，模拟导航不记录；轨迹保存在本机，不主动上传，可查看轨迹示意并导出 GPX。"));
+        Button bHistory = mkBtn("查看轨迹 / 行程记录", UiKit.ACCENT, 14);
+        bHistory.setLayoutParams(btnLp());
+        cRide.addView(bHistory);
+        bHistory.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                try { startActivity(new Intent(MainActivity.this, RideHistoryActivity.class)); }
+                catch (Throwable t) { toast("打开行程记录失败：" + t.getMessage()); }
+            }
+        });
+        repositionCard(cRide, root0, 2);
+    }
+
+    // ================= v3.34 常用目的地（移植 MotoNav FavoritePlaces，合并进「手机选路全览」） =================
+    private LinearLayout favListBox = null;
+
+    private void buildFavSection(final LinearLayout parent) {
+        LinearLayout favBtnRow = new LinearLayout(this);
+        Button bFav = swBtn(favBtnRow, "☆ 收藏到常用目的地", UiKit.ACCENT, 1);
+        parent.addView(favBtnRow, rowLp());
+        favListBox = new LinearLayout(this);
+        favListBox.setOrientation(LinearLayout.VERTICAL);
+        parent.addView(favListBox);
+        bFav.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                if (!hasSelDest || selDestLonGcj == 0 || selDestLatGcj == 0) {
+                    String kw = extraDestInput != null ? extraDestInput.getText().toString().trim() : "";
+                    double[] xy = parseLonLat(kw);
+                    if (xy != null) {
+                        hasSelDest = true; selDestLonGcj = xy[0]; selDestLatGcj = xy[1]; selDestName = "坐标终点";
+                    } else if (selectedPoi != null && selectedPoi.name != null && selectedPoi.name.equals(kw) && selectedPoi.lonGcj != 0) {
+                        hasSelDest = true; selDestLonGcj = selectedPoi.lonGcj; selDestLatGcj = selectedPoi.latGcj; selDestName = selectedPoi.name;
+                    } else {
+                        toast("请先点「算路线看全览」或从列表/地图选好终点，再收藏");
+                        return;
+                    }
+                }
+                promptFavoriteSave(selDestName, "", selDestLonGcj, selDestLatGcj, false);
+            }
+        });
+        refreshFavList();
+    }
+
+    private void refreshFavList() {
+        if (favListBox == null) return;
+        favListBox.removeAllViews();
+        final List<FavoritePlaces.Place> favs = FavoritePlaces.load(this);
+        TextView head = new TextView(this);
+        head.setText("★ 常用目的地（" + favs.size() + "/" + FavoritePlaces.MAX + "）");
+        head.setTextSize(13.5f);
+        head.setTypeface(UiKit.font(true));
+        head.setTextColor(UiKit.TEXT_HI);
+        head.setPadding(0, dp(8), 0, dp(2));
+        favListBox.addView(head);
+        if (favs.isEmpty()) {
+            favListBox.addView(UiKit.hint(this, "选好终点后点上方「☆ 收藏到常用目的地」即可添加；点常用目的地可直接算路线。"));
+            return;
+        }
+        for (int i = 0; i < favs.size() && i < 4; i++) {
+            final FavoritePlaces.Place p = favs.get(i);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.VERTICAL);
+            row.setClickable(true);
+            row.setBackground(UiKit.shapeStroke(UiKit.CREAM_LIGHT, UiKit.BORDER, dp(8), 2));
+            row.setPadding(dp(10), dp(8), dp(10), dp(8));
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rlp.topMargin = dp(6);
+            row.setLayoutParams(rlp);
+            TextView nm = new TextView(this);
+            nm.setText(p.name);
+            nm.setTextSize(14.5f);
+            nm.setTypeface(UiKit.font(true));
+            nm.setTextColor(UiKit.TEXT_HI);
+            nm.setSingleLine(true);
+            nm.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            row.addView(nm);
+            if (p.addr != null && p.addr.length() > 0) {
+                TextView ad = new TextView(this);
+                ad.setText(p.addr);
+                ad.setTextSize(11.5f);
+                ad.setTextColor(UiKit.TEXT_QUIET);
+                ad.setSingleLine(true);
+                ad.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                row.addView(ad);
+            }
+            row.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    syncDestInputs(p.name);
+                    computeCandidatesForGcj(p.lng, p.lat, p.name);
+                }
+            });
+            favListBox.addView(row);
+        }
+        Button bManage = mkBtn("管理常用目的地（改名 / 删除）", UiKit.GLASS, 12);
+        bManage.setLayoutParams(btnLp());
+        favListBox.addView(bManage);
+        bManage.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { showFavManageDialog(); }
+        });
+    }
+
+    private void promptFavoriteSave(final String defaultName, final String addr, final double lat, final double lng, final boolean manageAfter) {
+        final FavoritePlaces.Place old = FavoritePlaces.find(this, lat, lng);
+        final EditText ed = new EditText(this);
+        ed.setSingleLine(true);
+        ed.setText(old != null ? old.name : (defaultName == null ? "" : defaultName));
+        ed.setSelection(ed.getText().length());
+        ed.setPadding(dp(20), dp(12), dp(20), dp(12));
+        AlertDialog.Builder fb = new AlertDialog.Builder(this)
+                .setTitle(old == null ? "收藏到常用目的地" : "修改常用目的地")
+                .setView(ed)
+                .setPositiveButton("保存", null)
+                .setNegativeButton("取消", null);
+        if (old != null) fb.setNeutralButton("删除", null);
+        final AlertDialog d = fb.show();
+        d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                String err = FavoritePlaces.save(MainActivity.this, ed.getText().toString(), addr, lat, lng);
+                if (err != null) { ed.setError(err); return; }
+                d.dismiss();
+                refreshFavList();
+                toast("已保存到常用目的地");
+            }
+        });
+        if (old != null) {
+            d.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    new AlertDialog.Builder(MainActivity.this)
+                            .setTitle("删除 " + old.name + "？")
+                            .setPositiveButton("删除", new android.content.DialogInterface.OnClickListener() {
+                                @Override public void onClick(android.content.DialogInterface dd, int which) {
+                                    String err = FavoritePlaces.remove(MainActivity.this, old.id);
+                                    if (err != null) { toast(err); return; }
+                                    d.dismiss();
+                                    refreshFavList();
+                                    toast("已删除常用目的地");
+                                }
+                            })
+                            .setNegativeButton("取消", null)
+                            .show();
+                }
+            });
+        }
+    }
+
+    private void showFavManageDialog() {
+        final List<FavoritePlaces.Place> favs = FavoritePlaces.load(this);
+        if (favs.isEmpty()) { toast("还没有常用目的地，选好终点后点「☆ 收藏到常用目的地」即可添加"); return; }
+        final String[] names = new String[favs.size()];
+        for (int i = 0; i < favs.size(); i++) names[i] = favs.get(i).name;
+        new AlertDialog.Builder(this)
+                .setTitle("常用目的地（" + favs.size() + "/" + FavoritePlaces.MAX + "）")
+                .setItems(names, new android.content.DialogInterface.OnClickListener() {
+                    @Override public void onClick(android.content.DialogInterface dd, int which) {
+                        final FavoritePlaces.Place p = favs.get(which);
+                        new AlertDialog.Builder(MainActivity.this)
+                                .setTitle(p.name)
+                                .setItems(new String[]{"规划路线", "改名 / 删除"}, new android.content.DialogInterface.OnClickListener() {
+                                    @Override public void onClick(android.content.DialogInterface d2, int action) {
+                                        if (action == 0) {
+                                            syncDestInputs(p.name);
+                                            computeCandidatesForGcj(p.lng, p.lat, p.name);
+                                        } else {
+                                            promptFavoriteSave(p.name, p.addr, p.lat, p.lng, true);
+                                        }
+                                    }
+                                })
+                                .setNegativeButton("取消", null)
+                                .show();
+                    }
+                })
+                .setNegativeButton("关闭", null)
+                .show();
+    }
+
     private void repositionCard(LinearLayout body, LinearLayout root, int idx) {
         try {
             View outer = (View) body.getParent();
@@ -2847,7 +3036,8 @@ public class MainActivity extends Activity {
             }
         });
         repositionCard(cCand, root0, 1);
-        buildMapFavCard(); // 地图收藏点（可编辑名字/坐标/删除/反推高德导航）
+        buildFavSection(cCand); // v3.34 地图收藏点并入手机选路全览 → 常用目的地（移植 MotoNav FavoritePlaces）
+        buildRideCard(); // v3.34 出行轨迹 / 行程记录（移植 MotoNav RideRecorder + RideHistoryActivity）
 
         // ---------- 2. 收音机与 MP3 播客（Tab1 副屏道具，插到页首） ----------
         LinearLayout cRad = UiKit.card(this, root1, "收音机与 MP3 播客（副屏本机拉流外放）", 2);
@@ -2855,10 +3045,10 @@ public class MainActivity extends Activity {
         Button bRadPlay = swBtn(radQuick, "打开并播放", UiKit.GREEN, 1);
         Button bRadStop = swBtn(radQuick, "停止并回桌面", UiKit.GLASS, 1);
         bRadPlay.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { doBoardGet("/radio?cmd=play", "已打开收音机并开始播放"); }
+            @Override public void onClick(View v) { sendRadioAction("/radio?cmd=play", "已打开收音机并开始播放"); }
         });
         bRadStop.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { doBoardGet("/radio?cmd=close", "已停止电台并回桌面"); }
+            @Override public void onClick(View v) { sendRadioAction("/radio?cmd=close", "已停止电台并回桌面"); }
         });
         cRad.addView(radQuick, rowLp());
         cRad.addView(UiKit.hint(this, "音频由副屏本机 Wi-Fi 直连拉流并经 ES8311 喇叭外放，不走手机蓝牙转发。仅播放时外放，退出收音机页、暂停或语音唤醒立即停流让出音频通道。控制与推 RSS 需手机与副屏在同一 Wi-Fi。"));
@@ -2888,7 +3078,7 @@ public class MainActivity extends Activity {
             final String p = "/radio?cmd=idx&i=" + idx;
             final String okm = "正在切换到「" + stNames[i] + "」";
             b.setOnClickListener(new View.OnClickListener() {
-                @Override public void onClick(View v) { doBoardGet(p, okm); }
+                @Override public void onClick(View v) { sendRadioAction(p, okm); }
             });
         }
         cRad.addView(stRow1, rowLp());
@@ -2972,8 +3162,8 @@ public class MainActivity extends Activity {
         repositionCard(cRad, root1, 1);
         buildBadgeCard();
 
-        // ---------- 4. 来电提醒与骑行轨迹 GPX（Tab1） ----------
-        LinearLayout cCall = UiKit.card(this, root1, "来电横幅提醒与骑行轨迹 GPX", 4);
+        // ---------- 4. 来电横幅提醒（Tab1）；出行轨迹/行程记录已独立成卡（见 buildRideCard） ----------
+        LinearLayout cCall = UiKit.card(this, root1, "来电横幅提醒", 4);
         LinearLayout cRow1 = new LinearLayout(this);
         btnCallToggle = swBtn(cRow1, "来电横幅：开", UiKit.GREEN, 1);
         Button bCallPerm = swBtn(cRow1, "授予电话/通讯录权限", UiKit.GLASS, 1);
@@ -3000,43 +3190,9 @@ public class MainActivity extends Activity {
                 }
             }
         });
-        cCall.addView(UiKit.hint(this, "授权后手机响铃时副屏顶部弹出红底来电横幅，接听/挂断自动清除。轨迹记录在手机移动速度 ≥4km/h 时自动开录、静止 3 分钟自动收尾，不打扰导航。"));
-
-        LinearLayout cRow2 = new LinearLayout(this);
-        btnRideToggle = swBtn(cRow2, "轨迹自动记录：开", UiKit.GREEN, 1);
-        Button bRideStop = swBtn(cRow2, "结束当前段", UiKit.GLASS, 1);
-        Button bRideRefresh = swBtn(cRow2, "刷新轨迹", UiKit.GLASS, 1);
-        cCall.addView(cRow2, rowLp());
-        btnRideToggle.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                RideRecorder.init(MainActivity.this);
-                boolean on = !RideRecorder.isEnabled();
-                RideRecorder.setEnabled(MainActivity.this, on);
-                refreshCallRideButtons();
-                toast(on ? "已开启速度触发行程自动记录" : "已关闭自动记录（当前段会保存）");
-            }
-        });
-        bRideStop.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                new Thread(new Runnable() {
-                    @Override public void run() {
-                        RideRecorder.stopRide();
-                        runOnUiThread(new Runnable() {
-                            @Override public void run() { refreshRideList(); toast("当前轨迹段已收尾保存"); }
-                        });
-                    }
-                }, "ride-stop").start();
-            }
-        });
-        bRideRefresh.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { refreshRideList(); toast("轨迹列表已刷新"); }
-        });
-        rideListBox = new LinearLayout(this);
-        rideListBox.setOrientation(LinearLayout.VERTICAL);
-        cCall.addView(rideListBox);
+        cCall.addView(UiKit.hint(this, "授权后手机响铃时副屏顶部弹出红底来电横幅，接听/挂断自动清除。"));
         callRideStatusText = swInfo(cCall, "", UiKit.TEXT_MID);
         refreshCallRideButtons();
-        refreshRideList();
 
         // ---------- 5. 高德 Android Key 与内嵌地图（Tab2 高德与地图） ----------
         LinearLayout cMap = UiKit.card(this, root2, "高德 Android Key 与内嵌地图（多候选画线 + 点图选终点）", 5);
@@ -3113,7 +3269,7 @@ public class MainActivity extends Activity {
         }
         cMap.addView(UiKit.hint(this, "提示：内嵌地图已移至「闯关导航」首页的「手机选路全览」卡内，选终点、看路线、选线、推送副屏无需再切页。"));
         repositionCard(cMap, root2, 2);
-        if (destCard != null) repositionCard(destCard, root0, 2);
+        // v3.34 c3（destCard）已移除，禁止 repositionCard 重新加回 root0
     }
 
     // ======= 简洁下拉壳：保留原卡片能力，把次要入口收进标题下拉，不删除任何功能 =======
@@ -3322,7 +3478,7 @@ public class MainActivity extends Activity {
         b.setTextColor(UiKit.TEXT_HI);
         row.addView(b, weightLp());
         b.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { doBoardGet(path, okMsg); }
+            @Override public void onClick(View v) { sendRadioAction(path, okMsg); }
         });
     }
 
@@ -3639,20 +3795,21 @@ public class MainActivity extends Activity {
         LinearLayout cBadge = UiKit.card(this, root1, "电子徽章（手机选图上传到副屏 6 槽位）", 1);
         cBadge.addView(UiKit.hint(this, "流程：选槽位 1~6 → 点「从相册选图」（或在手机相册/文件管理里直接「分享 → 探路先锋」）→ 调缩放、拖动位置、选背景色 → 点绿色「上传到副屏」。图片按副屏原生 320×320 JPEG 直传，解码成功率最高。插 TF 卡自动存卡断电不丢；未插 TF 卡仅存内存、断电清空。需手机与副屏同一 Wi-Fi。"));
 
-        // StopWatch 电子徽章风格：圆形大预览居顶，所见即所得
+        // v3.34 电子徽章：板子为方形屏，预览与成品统一方形（320x320），不再裁圆
         LinearLayout ivWrap = new LinearLayout(this);
         ivWrap.setGravity(Gravity.CENTER_HORIZONTAL);
         badgePreviewIv = new ImageView(this);
         badgePreviewIv.setLayoutParams(new LinearLayout.LayoutParams(dp(260), dp(260)));
         android.graphics.drawable.GradientDrawable bdShape = new android.graphics.drawable.GradientDrawable();
-        bdShape.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        bdShape.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+        bdShape.setCornerRadius(dp(6));
         bdShape.setColor(Color.TRANSPARENT);
         bdShape.setStroke(dp(2), UiKit.BORDER);
         badgePreviewIv.setBackground(bdShape);
         badgePreviewIv.setScaleType(ImageView.ScaleType.FIT_XY);
         ivWrap.addView(badgePreviewIv);
         cBadge.addView(ivWrap, fullLp());
-        cBadge.addView(UiKit.hint(this, "在圆形预览图上按住拖动即可微调主体位置；缩放、位置与背景色会烘进 320×320 图，与副屏 320×320 槽位 1:1 对应。"));
+        cBadge.addView(UiKit.hint(this, "在方形预览图上按住拖动即可微调主体位置；缩放、位置与背景色会烘进 320×320 图，与副屏方形槽位 1:1 对应。"));
 
         final Spinner spSlot = new Spinner(this);
         spSlot.setAdapter(new ArrayAdapter<String>(this, android.R.layout.simple_spinner_dropdown_item,
@@ -3933,7 +4090,8 @@ public class MainActivity extends Activity {
         rc.drawColor(Color.TRANSPARENT, android.graphics.PorterDuff.Mode.CLEAR);
         android.graphics.Paint mp = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG | android.graphics.Paint.FILTER_BITMAP_FLAG);
         mp.setColor(Color.WHITE);
-        rc.drawCircle(240f, 240f, 238f, mp);
+        // v3.34 方形预览：圆角矩形遮罩（贴合板子方形屏）
+        rc.drawRoundRect(new android.graphics.RectF(2f, 2f, 478f, 478f), 18f, 18f, mp);
         mp.setXfermode(new android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.SRC_IN));
         rc.drawBitmap(b, null, new android.graphics.Rect(0, 0, 480, 480), mp);
         mp.setXfermode(null);
@@ -4295,14 +4453,52 @@ public class MainActivity extends Activity {
         return hostOnly.contains(":") ? hostOnly : (hostOnly + ":8080");
     }
 
-    private void doBoardGet(final String path, final String okMsg) {
+    /** v3.34 收音机指令：优先蓝牙直达副屏（不要求同一 WiFi），同时保留 HTTP 查询状态。 */
+    private void sendRadioAction(final String path, final String okMsg) {
+        int code = -1, arg = 0;
+        try {
+            if (path != null && path.startsWith("/radio?cmd=")) {
+                String c = path.substring("/radio?cmd=".length());
+                String q = "";
+                int amp = c.indexOf('&');
+                if (amp >= 0) { q = c.substring(amp + 1); c = c.substring(0, amp); }
+                if ("open".equals(c)) code = 1;
+                else if ("play".equals(c)) code = 2;
+                else if ("pause".equals(c)) code = 3;
+                else if ("close".equals(c)) code = 4;
+                else if ("next".equals(c)) code = 5;
+                else if ("prev".equals(c)) code = 6;
+                else if ("toggle".equals(c)) code = 7;
+                else if ("menu".equals(c)) {
+                    code = 8;
+                    int ci = q.indexOf("cat=");
+                    if (ci >= 0) arg = Integer.parseInt(q.substring(ci + 4).replaceAll("[^0-9].*$", ""));
+                } else if ("idx".equals(c)) {
+                    code = 9;
+                    int ii = q.indexOf("i=");
+                    if (ii < 0) ii = q.indexOf("idx=");
+                    if (ii >= 0) arg = Integer.parseInt(q.substring(ii).replaceAll("^[a-z]+=", "").replaceAll("[^0-9].*$", ""));
+                }
+            }
+        } catch (Throwable ignored) {}
+        boolean bleSent = false;
+        if (code > 0) {
+            bleSent = BridgeService.sendRadioCmdStatic(this, code, arg);
+            if (bleSent) BridgeService.ensureServiceAwake(this);
+        }
+        doBoardGet(path, okMsg, bleSent);
+    }
+
+    private void doBoardGet(final String path, final String okMsg) { doBoardGet(path, okMsg, false); }
+
+    private void doBoardGet(final String path, final String okMsg, final boolean bleSent) {
         new Thread(new Runnable() {
             @Override public void run() {
                 HttpURLConnection c = null;
                 try {
                     c = (HttpURLConnection) new URL("http://" + boardHost() + path).openConnection(Proxy.NO_PROXY);
-                    c.setConnectTimeout(3500);
-                    c.setReadTimeout(4000);
+                    c.setConnectTimeout(4500);
+                    c.setReadTimeout(6000);
                     int code = c.getResponseCode();
                     InputStream in = code == 200 ? c.getInputStream() : c.getErrorStream();
                     StringBuilder sb = new StringBuilder();
@@ -4316,6 +4512,11 @@ public class MainActivity extends Activity {
                     runOnUiThread(new Runnable() {
                         @Override public void run() {
                             if (fcode != 200) {
+                                if (bleSent) {
+                                    setTextIfDiff(radioPodStatusText, okMsg + "（已通过蓝牙发送）");
+                                    toast(okMsg + "（蓝牙）");
+                                    return;
+                                }
                                 setTextIfDiff(radioPodStatusText, "副屏返回 HTTP " + fcode);
                                 toast("副屏返回异常 HTTP " + fcode);
                                 return;
@@ -4336,8 +4537,13 @@ public class MainActivity extends Activity {
                 } catch (final Exception e) {
                     runOnUiThread(new Runnable() {
                         @Override public void run() {
-                            setTextIfDiff(radioPodStatusText, "连不上副屏 WiFi：" + e.getMessage() + "（收音机远程控制需同一局域网 Wi-Fi）");
-                            toast("连不上副屏 WiFi（确认同一 Wi-Fi）：" + e.getMessage());
+                            if (bleSent) {
+                                setTextIfDiff(radioPodStatusText, okMsg + "（已通过蓝牙发送，无需同一 WiFi）");
+                                toast(okMsg + "（蓝牙）");
+                                return;
+                            }
+                            setTextIfDiff(radioPodStatusText, "连不上副屏 WiFi：" + e.getMessage() + "（收音机远程控制需同一局域网 Wi-Fi 或蓝牙已连接）");
+                            toast("连不上副屏 WiFi（确认同一 Wi-Fi 或蓝牙已连接）：" + e.getMessage());
                         }
                     });
                 } finally {
@@ -4432,53 +4638,7 @@ public class MainActivity extends Activity {
     }
 
     private void refreshRideList() {
-        if (rideListBox == null) return;
-        rideListBox.removeAllViews();
-        RideRecorder.init(this);
-        final List<RideRecorder.Ride> rides = RideRecorder.listRides();
-        if (rides.isEmpty()) {
-            rideListBox.addView(UiKit.hint(this, "暂无已完成的轨迹记录。开启定位权限并在室外移动（车速 ≥4km/h 自动开录）后，行程会自动保存在这里。"));
-            return;
-        }
-        for (int i = 0; i < rides.size() && i < 8; i++) {
-            final RideRecorder.Ride r = rides.get(i);
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            TextView tv = new TextView(this);
-            tv.setText(r.label());
-            tv.setTextSize(11.5f);
-            tv.setTextColor(UiKit.TEXT_HI);
-            row.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-            Button b = mkBtn("导出 GPX", UiKit.GLASS, 11);
-            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            blp.leftMargin = dp(6);
-            row.addView(b, blp);
-            b.setOnClickListener(new View.OnClickListener() {
-                @Override public void onClick(View v) {
-                    new Thread(new Runnable() {
-                        @Override public void run() {
-                            try {
-                                final String res = RideRecorder.exportGpx(MainActivity.this, r);
-                                runOnUiThread(new Runnable() {
-                                    @Override public void run() {
-                                        RideRecorder.statusText = "GPX 已导出：" + res;
-                                        toast(res);
-                                    }
-                                });
-                            } catch (final Exception e) {
-                                runOnUiThread(new Runnable() {
-                                    @Override public void run() { toast("导出 GPX 失败：" + e.getMessage()); }
-                                });
-                            }
-                        }
-                    }, "gpx-export").start();
-                }
-            });
-            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            rlp.topMargin = dp(5);
-            rideListBox.addView(row, rlp);
-        }
+        if (rideStatusText != null) setTextIfDiff(rideStatusText, RideRecorder.status());
     }
 
     private void refreshStopWatchExtrasStatus() {

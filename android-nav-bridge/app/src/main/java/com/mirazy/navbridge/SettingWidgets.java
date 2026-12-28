@@ -150,6 +150,13 @@ public final class SettingWidgets {
             anim.start();
         }
 
+        @Override protected void onMeasure(int wSpec, int hSpec) {
+            // v3.34 修复：自定义 View 默认 WRAP_CONTENT 在 ScrollView(UNSPECIFIED) 下会量成 0 或占满整行，
+            // 导致开关行左侧文字被压成 0 宽（整块空白）。这里显式按 48x28dp 测量。
+            int w = UiKit.dp(getContext(), 48), h = UiKit.dp(getContext(), 28);
+            setMeasuredDimension(resolveSize(w, wSpec), resolveSize(h, hSpec));
+        }
+
         @Override protected void onDraw(Canvas c) {
             super.onDraw(c);
             float w = getWidth(), h = getHeight();

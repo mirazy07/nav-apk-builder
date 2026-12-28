@@ -256,6 +256,19 @@ public class BridgeService extends Service {
         }
     }
 
+    /** v3.34 收音机控制走蓝牙（手机负责指令、板子独立执行，无需同一 WiFi）；返回是否已发出。 */
+    public static boolean sendRadioCmdStatic(Context c, int cmd, int arg) {
+        try { ensureServiceAwake(c); } catch (Throwable ignored) {}
+        BridgeService s = activeInstance;
+        if (s != null && s.bleClient != null && s.bleClient.isReady()) {
+            try {
+                s.bleClient.sendTyped(BleProtocol.TYPE_RADIO_CMD, new byte[]{(byte) cmd, (byte) arg}, true);
+                return true;
+            } catch (Throwable ignored) {}
+        }
+        return false;
+    }
+
     /** 推送候选路线二进制包到副屏（BLE 0x21 + 同 WiFi HTTP POST /routeopts 静默同步，绝不打开选路页） */
     public void pushRouteOptionsBinary(final byte[] pkt, final boolean openPage) {
         if (pkt == null) return;
@@ -1056,6 +1069,26 @@ public class BridgeService extends Service {
             android.content.SharedPreferences sp = app.getSharedPreferences("navbridge", Context.MODE_PRIVATE);
             long nowMs = System.currentTimeMillis();
 
+            // v3.34 用户点过选项后：同一任务(seq + optsig 未变)在电脑端处理完前，绝不重弹通知/悬浮窗/卡片
+            long pickedSeq = sp.getLong("ai_picked_seq", -1L);
+            String pickedSig = sp.getString("ai_picked_optsig", "");
+            boolean sameTaskPicked = (pickedSeq > 0L && pickedSeq == seq
+                    && pickedSig != null && pickedSig.equals(aiAlertOptSig));
+            if (sameTaskPicked && st != 1) {
+                sp.edit().remove("ai_picked_seq").remove("ai_picked_optsig").apply();
+                sameTaskPicked = false;
+            } else if (!sameTaskPicked && pickedSeq > 0L && pickedSeq != seq) {
+                sp.edit().remove("ai_picked_seq").remove("ai_picked_optsig").apply();
+            }
+            if (sameTaskPicked && st == 1) {
+                try {
+                    android.app.NotificationManager nmp = (android.app.NotificationManager) app.getSystemService(Context.NOTIFICATION_SERVICE);
+                    if (nmp != null) nmp.cancel(4101);
+                } catch (Throwable ignored) {}
+                NavStore.aiAlertDiag = nowHms() + " 本条选项已提交，窗口已关闭（等待电脑端处理回执）";
+                return;
+            }
+
             // 电脑端确认后副屏已回到进行中(2)/空闲(0)：立刻撤掉常驻「待确认」通知并重置重提醒节流
             if (prevSt == 1 && (st == 2 || st == 0)) {
                 try {
@@ -1129,10 +1162,39 @@ public class BridgeService extends Service {
         }
     }
 
+    /** v3.34 点选选项后立即收掉手机端窗口/通知/悬浮卡（只清本地提醒，不动板端 state，电脑照常收到 pick_seq） */
+    private static void dismissAiAlertPromptsLocal(Context app, String pickedSig) {
+        try {
+            android.app.NotificationManager nm = (android.app.NotificationManager) app.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) nm.cancel(4101);
+        } catch (Throwable ignored) {}
+        try { BoardFloatOverlay.dismissSmooth(); } catch (Throwable ignored) {}
+        try {
+            app.getSharedPreferences("navbridge", Context.MODE_PRIVATE).edit()
+                    .putLong("ai_picked_seq", aiAlertSeq)
+                    .putString("ai_picked_optsig", pickedSig != null ? pickedSig : "")
+                    .apply();
+        } catch (Throwable ignored) {}
+        aiAlertLastNotifKey = "";
+    }
+
+    public static boolean isAiPickedLocally() {
+        try {
+            Context app = sAiAppCtx;
+            if (app == null) return false;
+            android.content.SharedPreferences sp = app.getSharedPreferences("navbridge", Context.MODE_PRIVATE);
+            long ps = sp.getLong("ai_picked_seq", -1L);
+            String psig = sp.getString("ai_picked_optsig", "");
+            return aiAlertState == 1 && ps > 0L && ps == aiAlertSeq
+                    && psig != null && psig.equals(aiAlertOptSig);
+        } catch (Throwable t) { return false; }
+    }
+
     public static void sendAiPickStatic(Context ctx, final int idx, final String sig, final String label) {
         if (ctx == null || idx < 0) return;
         final Context app = ctx.getApplicationContext();
         final String sSig = (sig != null && sig.length() > 0) ? sig : aiAlertOptSig;
+        dismissAiAlertPromptsLocal(app, sSig);
         new Thread(new Runnable() {
             @Override public void run() {
                 doSendAiPick(app, idx, sSig != null ? sSig : "", label);
