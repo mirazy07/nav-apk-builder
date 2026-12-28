@@ -3189,6 +3189,13 @@ public class MainActivity extends Activity {
             @Override public void onClick(View v) {
                 boolean open = body.getVisibility() == View.VISIBLE;
                 body.setVisibility(open ? View.GONE : View.VISIBLE);
+                if (head instanceof LinearLayout && ((LinearLayout) head).getChildCount() > 0) {
+                    View badge = ((LinearLayout) head).getChildAt(0);
+                    if (badge instanceof UiKit.CoinBadgeView) {
+                        badge.setScaleX(0.25f);
+                        badge.animate().scaleX(1f).setDuration(220).start();
+                    }
+                }
                 String t = titleTv.getText().toString().replace(" ▾", "").replace(" ▸", "");
                 titleTv.setText(t + (open ? " ▸" : " ▾"));
             }

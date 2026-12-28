@@ -186,14 +186,8 @@ public final class UiKit {
         head.setOrientation(LinearLayout.HORIZONTAL);
         head.setGravity(Gravity.CENTER_VERTICAL);
 
-        TextView q = new TextView(ctx);
-        q.setText("?");
-        q.setTextSize(14);
-        q.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        q.setGravity(Gravity.CENTER);
-        q.setTextColor(Color.WHITE);
-        q.setBackground(shapeStroke(COIN_GOLD, INK_BORDER, dp(ctx, 4), 2));
-        LinearLayout.LayoutParams qlp = new LinearLayout.LayoutParams(dp(ctx, 24), dp(ctx, 24));
+        CoinBadgeView q = new CoinBadgeView(ctx);
+        LinearLayout.LayoutParams qlp = new LinearLayout.LayoutParams(dp(ctx, 26), dp(ctx, 24));
         head.addView(q, qlp);
 
         TextView t = new TextView(ctx);
@@ -340,6 +334,33 @@ public final class UiKit {
     }
 
     /** 全屏背景：蓝天白云、远山绿草、底部像素砖地（位于卡片下方，不干扰文字阅读） */
+    /** 马里奥金币小徽章：替代旧版黄色问号砖，圆形金币 + 深金描边 + 中间竖槽。 */
+    public static class CoinBadgeView extends View {
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF rf = new RectF();
+        public CoinBadgeView(Context ctx) { super(ctx); }
+
+        @Override protected void onDraw(Canvas c) {
+            int w = getWidth(), h = getHeight();
+            float pad = dp(getContext(), 2);
+            rf.set(pad, pad, w - pad - dp(getContext(), 2), h - pad);
+            p.setColor(COIN_GOLD);
+            c.drawOval(rf, p);
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(dp(getContext(), 2));
+            p.setColor(0xFFB86B00);
+            c.drawOval(rf, p);
+            p.setStyle(Paint.Style.FILL);
+            float cw = dp(getContext(), 3);
+            float cx = rf.centerX();
+            float top = rf.top + dp(getContext(), 4);
+            float bot = rf.bottom - dp(getContext(), 4);
+            rf.set(cx - cw / 2f, top, cx + cw / 2f, bot);
+            p.setColor(0xFFB86B00);
+            c.drawRoundRect(rf, cw / 2f, cw / 2f, p);
+        }
+    }
+
     public static class MarioBgView extends View {
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         public MarioBgView(Context ctx) { super(ctx); }
