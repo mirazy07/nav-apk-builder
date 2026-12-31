@@ -663,6 +663,11 @@ public class BleClient {
         } catch (Throwable ignored) {}
     }
 
+    // v3.40 AI 对话分片重组状态（单连接串行到达，单消息缓冲即可）
+    private int chatRxSeq = -1, chatRxTotal = -1;
+    private char chatRxRole = 0;
+    private final StringBuilder chatRxSb = new StringBuilder();
+
     private void onBoardMessage(int type, byte[] payload, int len) {
         if (type == BleProtocol.TYPE_HB || type == BleProtocol.TYPE_CONN) {
             NavStore.bleLastHbTs = System.currentTimeMillis();
@@ -678,6 +683,24 @@ public class BleClient {
                         | ((payload[4] & 0xffL) << 16) | ((payload[5] & 0xffL) << 24);
             }
             try { BridgeService.onBoardAiAlertStatic(st, ast, pct); } catch (Throwable ignored) {}
+        } else if (type == BleProtocol.TYPE_AI_CHAT && len >= 5) {
+            // v3.40 AI 对话分片：[msg_seq,part,total,role] + UTF-8 文本（不拆多字节字符）
+            int part = payload[1] & 0xff, total = payload[2] & 0xff;
+            char role = (char) (payload[3] & 0xff);
+            if (part == 1 || chatRxSeq != (payload[0] & 0xff) || chatRxRole != role || chatRxTotal != total) {
+                chatRxSb.setLength(0); chatRxSeq = payload[0] & 0xff; chatRxRole = role; chatRxTotal = total;
+            }
+            chatRxSb.append(new String(payload, 4, len - 4, java.nio.charset.StandardCharsets.UTF_8));
+            if (part >= total) {
+                String roleStr = role == 'u' ? "user" : (role == 'a' ? "assistant" : "system");
+                String txt = chatRxSb.toString();
+                chatRxSb.setLength(0);
+                try { BridgeService.onBoardChatStatic(roleStr, txt); } catch (Throwable ignored) {}
+            }
+        } else if (type == BleProtocol.TYPE_AI_EMO && len >= 2) {
+            try { BridgeService.onBoardEmotionStatic(new String(payload, 1, len - 1, java.nio.charset.StandardCharsets.UTF_8)); } catch (Throwable ignored) {}
+        } else if (type == BleProtocol.TYPE_AI_MQTT_CFG && len > 0) {
+            try { BridgeService.onBoardMqttCfgStatic(new String(payload, 0, len, java.nio.charset.StandardCharsets.UTF_8)); } catch (Throwable ignored) {}
         } else if (type == BleProtocol.TYPE_PANEL_REQ && len > 0) {
             try {
                 String s = new String(payload, 0, len, java.nio.charset.StandardCharsets.UTF_8).trim();

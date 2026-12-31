@@ -3,7 +3,14 @@ package com.mirazy.navbridge;
 /** 跨服务共享的最新状态（内存 volatile） */
 public class NavStore {
     public static volatile String aiAlertDiag = "尚未拉取";
-    public static final String APP_VER = "3.39"; // 仅供内部日志识别，界面不展示版本号
+    
+    // ===== v3.40 AI 对话镜像（BLE 0x29/0x2A 近场 + MQTT 远程都能收）=====
+    public static final java.util.ArrayList<String[]> aiChatLog = new java.util.ArrayList<>(); // [role, text, time]
+    public static long aiChatSeq = 0;          // 递增驱动 UI 刷新
+    public static String aiEmotion = "";       // 最近表情
+    public static String aiMqttTopic = "";     // 远程通道话题基串 navai/<mac>/<tok>
+    public static String aiMqttDiag = "";      // 远程通道诊断
+public static final String APP_VER = "3.40"; // 仅供内部日志识别，界面不展示版本号
     public static volatile String notifMediaTitle = "";
     public static volatile String notifMediaArtist = "";
     public static volatile long notifMediaTs = 0L;

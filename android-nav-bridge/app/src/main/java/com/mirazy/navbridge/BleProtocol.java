@@ -33,7 +33,11 @@ public class BleProtocol {
     public static final byte TYPE_LANE_INFO = (byte) 0x25;   // 手机 -> 副屏：车道级引导 [count, code|rec<<7 ...]（最多 6 车道）
     public static final byte TYPE_RADIO_CMD = (byte) 0x26;   // v3.34/3.35 手机 -> 副屏：收音机控制 [cmd, arg]（1开页 2播放 3暂停 4关闭 5下一台 6上一台 7切换 8菜单 9选台 10音量+ 11音量-）
     public static final byte TYPE_AI_ALERT = (byte) 0x27;    // v41.65/v3.37 副屏 -> 手机：AI 待确认/完成事件 [state, pct, seq u32]（省电事件唤醒，收到立即拉 /aistate）
-    public static final byte TYPE_APP_MODE = (byte) 0x28;    // v41.65/v3.37 手机 -> 副屏：[active] 手机 APP 是否前台/活跃（0/1，板端据此空闲时把心跳降到 4 秒）
+    public static final byte TYPE_APP_MODE = (byte) 0x28;
+    // v41.71/v3.40 AI 对话镜像通道（副屏 -> 手机）
+    public static final byte TYPE_AI_CHAT = (byte) 0x29;      // 对话分片 [msg_seq,part,total,role] + UTF-8 文本
+    public static final byte TYPE_AI_EMO = (byte) 0x2A;       // 表情 [len, utf8]
+    public static final byte TYPE_AI_MQTT_CFG = (byte) 0x2B;  // MQTT 话题配置 JSON {"q":"navai/<mac>/<tok>"}    // v41.65/v3.37 手机 -> 副屏：[active] 手机 APP 是否前台/活跃（0/1，板端据此空闲时把心跳降到 4 秒）
 
     public static int crc16(byte[] data, int off, int len) {
         int crc = 0xFFFF;

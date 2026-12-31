@@ -800,6 +800,18 @@ public class MainActivity extends Activity {
         aiPushRow.addView(btnAiPushIdle, weightLp());
         cAiMon.addView(aiPushRow, rowLp());
         cAiMon.addView(UiKit.hint(this, "待确认与完成始终高优先弹通知；上方两开关分别控制「AI 开始干活时推一次到手机」和「AI 结束进入空闲/无任务时提醒一次」（均去重防刷屏）。若连续约 40 秒拉不到副屏 AI 状态，也会自动发一条失联提醒。"));
+        // v3.40 AI 对话镜像视图：BLE 近场 + MQTT 远程实时滚动
+        aiChatLogView = new TextView(this);
+        aiChatLogView.setTextSize(12f);
+        aiChatLogView.setTypeface(UiKit.font(true));
+        aiChatLogView.setTextColor(UiKit.TEXT_MID);
+        aiChatLogView.setVerticalScrollBarEnabled(true);
+        aiChatLogView.setMovementMethod(new android.text.method.ScrollingMovementMethod());
+        LinearLayout chatWrap = new LinearLayout(this);
+        chatWrap.setOrientation(LinearLayout.VERTICAL);
+        chatWrap.addView(aiChatLogView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(210)));
+        cAiMon.addView(chatWrap, rowLp());
+        aiMqttDiagView = swInfo(cAiMon, "远程通道：待配置", UiKit.TEXT_MID);
         refreshAiPushBtns();
         btnAiPushWorking.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
@@ -2164,7 +2176,51 @@ public class MainActivity extends Activity {
         aiDiagTv.setText("更新于 " + st + "：" + NavStore.aiAlertDiag + "\n若手机收不到提醒，先点下方「通知权限设置」开启通知；或点「发送测试通知」自检系统弹窗。");
     }
 
+    // v3.40 AI 对话镜像视图
+    private TextView aiChatLogView;
+    private TextView aiMqttDiagView;
+    private long aiChatRenderedSeq = -1;
+
+    private void updateAiChatView() {
+        if (aiChatLogView == null) return;
+        if (NavStore.aiChatSeq != aiChatRenderedSeq) {
+            aiChatRenderedSeq = NavStore.aiChatSeq;
+            StringBuilder sb = new StringBuilder();
+            synchronized (NavStore.aiChatLog) {
+                for (String[] m : NavStore.aiChatLog) {
+                    String role = m[0], txt = m[1], tm = m.length > 2 ? m[2] : "";
+                    String tag = "assistant".equals(role) ? "AI" : ("user".equals(role) ? "我" : "系统");
+                    sb.append(tm).append(' ').append(tag).append("：").append(txt).append('\n');
+                }
+            }
+            String body = sb.length() > 0 ? sb.toString() : "AI 对话 · 暂无记录（和副屏说话后这里会实时滚动）\n远程也可看：副屏连蓝牙/同WiFi后自动配置 MQTT 通道";
+            if (!body.contentEquals(aiChatLogView.getText())) {
+                aiChatLogView.setText(body);
+                aiChatLogView.post(new Runnable() {
+                    @Override public void run() {
+                        try {
+                            int off = aiChatLogView.getLayout() != null
+                                    ? aiChatLogView.getLayout().getLineTop(aiChatLogView.getLineCount()) : 0;
+                            aiChatLogView.scrollTo(0, Math.max(0, off - aiChatLogView.getHeight() + aiChatLogView.getLineHeight()));
+                        } catch (Throwable ignored) {}
+                    }
+                });
+            }
+        }
+        if (aiMqttDiagView != null) {
+            String dg;
+            if (NavStore.aiMqttTopic.length() > 0) {
+                dg = "远程通道 " + NavStore.aiMqttTopic + (NavStore.aiMqttDiag.length() > 0 ? " · " + NavStore.aiMqttDiag : " · 连接中…")
+                        + " · 手机不在副屏旁也能看对话/远程点选";
+            } else {
+                dg = "远程通道：待配置（副屏连上蓝牙或同 WiFi 后自动下发话题）";
+            }
+            if (!dg.contentEquals(aiMqttDiagView.getText())) aiMqttDiagView.setText(dg);
+        }
+    }
+
     private void updateAiAlertCard() {
+        updateAiChatView(); // v3.40 对话/远程通道刷新
         if (aiAlertCard == null) return;
         int st = BridgeService.aiAlertState;
         long seq = BridgeService.aiAlertCardSeq;

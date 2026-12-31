@@ -178,6 +178,13 @@ public class BridgeService extends Service {
         try { carBcReg = new AmapCarBroadcast(); carBcReg.start(this); } catch (Throwable ignored) {}
         try { startAiAlertLoop(); } catch (Throwable ignored) {}
         try { startLanDiscover(); } catch (Throwable ignored) {}
+        try { // v3.40 恢复远程通道话题并重连
+            String t = getSharedPreferences("navbridge", MODE_PRIVATE).getString("ai_mqtt_topic", "");
+            if (t != null && t.length() > 0 && NavStore.aiMqttTopic.length() == 0) {
+                NavStore.aiMqttTopic = t;
+                startMqttMirrorStatic();
+            }
+        } catch (Throwable ignored) {}
     }
 
     // v3.30：UDP 自动发现副屏与电脑 8767 服务，换 WiFi / 换电脑网络无需改固件与手动 IP
@@ -1174,6 +1181,12 @@ public class BridgeService extends Service {
             aiAlertPickPmsg = (pm0 != null) ? pm0 : "";
             aiAlertPickSeq = j.optLong("pick_seq", 0L);
             aiAlertSeq = seq;
+            // v3.40 同网段拉取时顺带拿远程通道话题（BLE 没连上时的兜底配置途径）
+            String mqtop = j.optString("mqtop", "");
+            if (mqtop.length() > 0 && !mqtop.equals(NavStore.aiMqttTopic)) {
+                NavStore.aiMqttTopic = mqtop;
+                startMqttMirrorStatic();
+            }
 
             int prevSt = aiAlertLastState;
             boolean first = (aiAlertLastSeq < 0L);
@@ -1319,6 +1332,143 @@ public class BridgeService extends Service {
         } catch (Throwable t) { return false; }
     }
 
+    // ===== v3.40 AI 对话镜像：BLE 近场入口 + MQTT 远程通道（不同 WiFi 也能收）=====
+    /** BLE 0x29 对话重组完成：追加到滚动记录并驱动 UI 刷新 */
+    public static void onBoardChatStatic(String role, String text) {
+        if (role == null || text == null || text.length() == 0) return;
+        synchronized (NavStore.aiChatLog) {
+            NavStore.aiChatLog.add(new String[]{role, text, nowHms()});
+            while (NavStore.aiChatLog.size() > 80) NavStore.aiChatLog.remove(0);
+        }
+        NavStore.aiChatSeq++;
+    }
+
+    /** BLE 0x2A / MQTT emo：AI 表情 */
+    public static void onBoardEmotionStatic(String e) {
+        if (e != null && e.length() > 0) NavStore.aiEmotion = e;
+    }
+
+    /** BLE 0x2B：副屏下发 MQTT 话题（含配对令牌），收到即启动远程通道 */
+    public static void onBoardMqttCfgStatic(String json) {
+        try {
+            JSONObject j = new JSONObject(json);
+            String q = j.optString("q", "");
+            if (q.length() > 0 && !q.equals(NavStore.aiMqttTopic)) {
+                NavStore.aiMqttTopic = q;
+                NavStore.aiMqttDiag = nowHms() + " 已获取远程通道话题（BLE）";
+                startMqttMirrorStatic();
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private static org.eclipse.paho.client.mqttv3.MqttClient sMqttCli;
+    private static final Object sMqttLock = new Object();
+    private static String sMqttCliTopic = "";
+
+    /** 启动/重连 MQTT 远程通道：订阅 <topic>/up 接收对话与 AI 状态，发布 <topic>/down 回传点选 */
+    public static void startMqttMirrorStatic() {
+        final String topic = NavStore.aiMqttTopic;
+        if (topic == null || topic.length() == 0) return;
+        new Thread(new Runnable() {
+            @Override public void run() {
+                synchronized (sMqttLock) {
+                    if (sMqttCli != null && sMqttCliTopic.equals(topic)) {
+                        try { if (!sMqttCli.isConnected()) sMqttCli.reconnect(); } catch (Throwable ignored) {}
+                        return;
+                    }
+                    try {
+                        try { if (sMqttCli != null) sMqttCli.close(true); } catch (Throwable ignored) {}
+                        sMqttCli = null;
+                        String cid = topic + "-phone";
+                        org.eclipse.paho.client.mqttv3.MqttClient cli =
+                                new org.eclipse.paho.client.mqttv3.MqttClient("tcp://broker.emqx.io:1883", cid,
+                                        new org.eclipse.paho.client.mqttv3.persist.MemoryPersistence());
+                        org.eclipse.paho.client.mqttv3.MqttConnectOptions op = new org.eclipse.paho.client.mqttv3.MqttConnectOptions();
+                        op.setKeepAliveInterval(30);
+                        op.setCleanSession(true);
+                        op.setConnectionTimeout(10);
+                        op.setAutomaticReconnect(true);
+                        cli.setCallback(new org.eclipse.paho.client.mqttv3.MqttCallbackExtended() {
+                            @Override public void connectComplete(boolean reconnect, String serverURI) {
+                                try {
+                                    sMqttCli.subscribe(NavStore.aiMqttTopic + "/up", 1);
+                                    NavStore.aiMqttDiag = nowHms() + " 远程通道已连接";
+                                } catch (Throwable ignored) {}
+                            }
+                            @Override public void connectionLost(Throwable cause) {
+                                NavStore.aiMqttDiag = nowHms() + " 远程通道断开，自动重连中";
+                            }
+                            @Override public void messageArrived(String t, org.eclipse.paho.client.mqttv3.MqttMessage m) {
+                                try { onMirrorJsonStatic(new String(m.getPayload(), java.nio.charset.StandardCharsets.UTF_8)); }
+                                catch (Throwable ignored) {}
+                            }
+                            @Override public void deliveryComplete(org.eclipse.paho.client.mqttv3.IMqttDeliveryToken token) {}
+                        });
+                        cli.connect(op);
+                        sMqttCli = cli;
+                        sMqttCliTopic = topic;
+                        try {
+                            android.content.Context ac = sAppCtxStatic;
+                            if (ac != null) ac.getSharedPreferences("navbridge", android.content.Context.MODE_PRIVATE)
+                                    .edit().putString("ai_mqtt_topic", topic).apply();
+                        } catch (Throwable ignored) {}
+                    } catch (Throwable t) {
+                        NavStore.aiMqttDiag = nowHms() + " 远程通道连接失败:" + t.getClass().getSimpleName();
+                    }
+                }
+            }
+        }, "mqtt-mirror").start();
+    }
+
+    /** MQTT 上行 JSON 分发：chat/emo 追加对话记录；aistate 更新 AI 卡片字段 */
+    private static void onMirrorJsonStatic(String json) {
+        JSONObject j = new JSONObject(json);
+        String t = j.optString("t", "");
+        if ("chat".equals(t)) {
+            onBoardChatStatic(j.optString("r", "system"), j.optString("x", ""));
+        } else if ("emo".equals(t)) {
+            onBoardEmotionStatic(j.optString("e", ""));
+        } else if ("aistate".equals(t)) {
+            aiAlertState = j.optInt("state", 0);
+            aiAlertPct = j.optInt("pct", 0);
+            aiAlertName = j.optString("name", "");
+            aiAlertModel = j.optString("model", "");
+            aiAlertDetail = j.optString("detail", "");
+            aiAlertOpts = j.optString("opts", "");
+            aiAlertOptSig = j.optString("optsig", "");
+            aiAlertPickSeq = j.optLong("pick_seq", aiAlertPickSeq);
+            aiAlertSeq = j.optLong("seq", aiAlertSeq);
+            aiAlertCardSeq = System.currentTimeMillis(); // 驱动 UI 刷新
+            NavStore.aiMqttDiag = nowHms() + " 收到AI状态镜像 state=" + aiAlertState;
+        }
+    }
+
+    /** 远程点选：HTTP 不通（不在副屏网段）时走 MQTT 下行通道 */
+    public static void mqttPickPublishStatic(int idx, String sig) {
+        final int fIdx = idx;
+        final String fSig = sig != null ? sig : "";
+        final String topic = NavStore.aiMqttTopic;
+        if (topic == null || topic.length() == 0) return;
+        new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    synchronized (sMqttLock) {
+                        if (sMqttCli == null || !sMqttCli.isConnected()) return;
+                        JSONObject j = new JSONObject();
+                        j.put("t", "pick");
+                        j.put("idx", fIdx);
+                        j.put("sig", fSig);
+                        org.eclipse.paho.client.mqttv3.MqttMessage msg =
+                                new org.eclipse.paho.client.mqttv3.MqttMessage(j.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                        msg.setQos(1);
+                        sMqttCli.publish(topic + "/down", msg);
+                        NavStore.aiMqttDiag = nowHms() + " 已经MQTT远程提交选项#" + fIdx;
+                    }
+                } catch (Throwable ignored) {}
+            }
+        }, "mqtt-pick").start();
+    }
+
     public static void sendAiPickStatic(Context ctx, final int idx, final String sig, final String label) {
         if (ctx == null || idx < 0) return;
         final Context app = ctx.getApplicationContext();
@@ -1333,6 +1483,7 @@ public class BridgeService extends Service {
 
     private static void doSendAiPick(Context app, int idx, String sig, String label) {
         HttpURLConnection cc = null;
+        boolean httpOk = false;
         try {
             String bip = "192.168.88.181";
             if (app != null) {
@@ -1352,11 +1503,13 @@ public class BridgeService extends Service {
             cc.setReadTimeout(3000);
             cc.setUseCaches(false);
             cc.getResponseCode();
+            httpOk = true;
             NavStore.aiAlertDiag = nowHms() + " 已提交AI选项#" + idx + (label != null && label.length() > 0 ? "(" + label + ")" : "");
         } catch (Throwable t) {
             NavStore.aiAlertDiag = nowHms() + " 选项回传失败:" + t.getMessage();
         } finally {
             if (cc != null) cc.disconnect();
+            if (!httpOk) mqttPickPublishStatic(idx, sig); // v3.40 远程兜底
             // 点选后 2~3 秒再拉一次状态，尽快拿到电脑端回执 pmsg / 状态回落（避免空等）
             try { aiLastPollMs = 0L; requestAiPollNow(); } catch (Throwable ignored) {}
         }
