@@ -2512,7 +2512,7 @@ public class BridgeService extends Service {
             } else {
                 if (clearOnly) {
                     // v3.39：强制唤醒时若没有歌名，不推空包清掉已有缓存歌名，但显式唤醒音乐页仍要发出
-                    wakePanelMusicStatic(ctx != null ? ctx.getApplicationContext() : sAppCtxStatic);
+                    wakePanelMusicStatic(sAppCtxStatic);
                     return;
                 }
             }
