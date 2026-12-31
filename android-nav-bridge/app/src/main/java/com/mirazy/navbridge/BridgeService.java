@@ -254,9 +254,9 @@ public class BridgeService extends Service {
         }
     }
 
-    /** v3.38 / 固件 v41.68：手机显式唤醒副屏导航页（第一优先级，无条件解除回桌面锁存，可反复发起）。
-     *  副屏回到桌面后绝不自主弹回唤醒界面，必须等手机发起；BLE TYPE_UI cmd=6 直达，Wi-Fi /nav/wake 同步兜底，
-     *  不依赖 activeInstance 是否已就绪（服务冷启动时也能发出）。 */
+    /** v3.38 / 固件 v41.69：手机显式唤醒副屏导航页（第一优先级，无条件解除回桌面锁存，可反复发起）。
+     *  副屏回到桌面后除 AI 监测外绝不自主弹回唤醒界面，必须等手机显式唤醒或新会话首包；
+     *  BLE TYPE_UI cmd=6 直达，Wi-Fi /nav/wake 同步兜底，不依赖 activeInstance 是否已就绪（服务冷启动时也能发出）。 */
     public static boolean wakePanelNavStatic(Context c) {
         try { ensureServiceAwake(c); } catch (Throwable ignored) {}
         BridgeService s = activeInstance;
@@ -270,6 +270,26 @@ public class BridgeService extends Service {
                 new Thread(new Runnable() {
                     @Override public void run() { httpGetBoardCodeStatic("/nav/wake"); }
                 }, "nav-wake").start();
+                sent = true;
+            } catch (Throwable ignored) {}
+        }
+        return sent;
+    }
+
+    /** v3.39 / 固件 v41.70：手机显式唤醒副屏音乐页（第一优先级，无条件解除回桌面锁存，可反复发起）。
+     *  BLE TYPE_UI cmd=7 直达（BLE-only、WiFi 推送失败也能强制唤醒），Wi-Fi /music?open=1 异步兜底。 */
+    public static boolean wakePanelMusicStatic(Context c) {
+        try { ensureServiceAwake(c); } catch (Throwable ignored) {}
+        BridgeService s = activeInstance;
+        boolean sent = false;
+        if (s != null && s.bleClient != null && s.bleClient.isReady()) {
+            try { s.bleClient.sendUiCmd(7); sent = true; } catch (Throwable ignored) {}
+        }
+        if (sAppCtxStatic != null || c != null) {
+            try {
+                new Thread(new Runnable() {
+                    @Override public void run() { httpGetBoardCodeStatic("/music?open=1"); }
+                }, "music-wake").start();
                 sent = true;
             } catch (Throwable ignored) {}
         }
@@ -1747,8 +1767,8 @@ public class BridgeService extends Service {
             smoothTurn = mturn; smoothRoad = mroad; smoothHdg = mhdg;
             smoothEtaH = eh; smoothEtaM = em;
             smoothRemM = 0; smoothRemS = 0; smoothProgress = 0;
-            // v3.38/固件 v41.68：仅「上一轮导航已结束 → 手机新发起导航」这一次跃迁发显式唤醒(cmd=6 + /nav/wake)，
-            // BLE 与 Wi-Fi 双通道兜底；常驻导航心跳绝不重发，保证回桌面后板端不自主弹回、手机发起才是第一优先级。
+            // v3.38/固件 v41.69：仅「上一轮导航已结束 → 手机新发起导航」这一次跃迁发显式唤醒(cmd=6 + /nav/wake)，
+            // BLE 与 Wi-Fi 双通道兜底；常驻导航心跳绝不重发，固件同会话心跳也不再解锁——回桌面不被数据翻转、手机发起才是第一优先级。
             boolean phoneNavWakeNow = mirrorStopSent;
             mirrorStopSent = false;
             if (phoneNavWakeNow) {
@@ -2490,7 +2510,11 @@ public class BridgeService extends Service {
                     hbOnlyLocal = true; // 同曲超过10s低频心跳自愈重发文本帧（不带封面大图、保留板端封面）
                 }
             } else {
-                if (clearOnly) return; // 强制唤醒时若没有歌名，不发空包清掉已有缓存歌名
+                if (clearOnly) {
+                    // v3.39：强制唤醒时若没有歌名，不推空包清掉已有缓存歌名，但显式唤醒音乐页仍要发出
+                    wakePanelMusicStatic(ctx != null ? ctx.getApplicationContext() : sAppCtxStatic);
+                    return;
+                }
             }
             sWifiMusLastMs = now;
         }
@@ -2524,8 +2548,10 @@ public class BridgeService extends Service {
                             lastMusicWifiDiag = "WiFi 推送未收到 200，1.8s 后自动重试（请检查副屏IP/同一WiFi）";
                         }
                     }
-                    if (ok && forceOpen) {
-                        httpGetBoardCodeStatic("/music?open=1");
+                    if (forceOpen) {
+                        // v3.39/固件 v41.70：手动强制唤醒按钮无论 WiFi 是否成功都发出显式唤醒——
+                        // BLE cmd=7 + /music?open=1 双通道，BLE-only 场景也能强制唤醒音乐页；BLE 数据帧也无条件补发
+                        wakePanelMusicStatic(sAppCtxStatic);
                         try {
                             BridgeService inst = activeInstance;
                             if (inst != null && inst.bleClient != null && inst.bleClient.isReady()) {
