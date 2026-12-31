@@ -1422,25 +1422,27 @@ public class BridgeService extends Service {
 
     /** MQTT 上行 JSON 分发：chat/emo 追加对话记录；aistate 更新 AI 卡片字段 */
     private static void onMirrorJsonStatic(String json) {
-        JSONObject j = new JSONObject(json);
-        String t = j.optString("t", "");
-        if ("chat".equals(t)) {
-            onBoardChatStatic(j.optString("r", "system"), j.optString("x", ""));
-        } else if ("emo".equals(t)) {
-            onBoardEmotionStatic(j.optString("e", ""));
-        } else if ("aistate".equals(t)) {
-            aiAlertState = j.optInt("state", 0);
-            aiAlertPct = j.optInt("pct", 0);
-            aiAlertName = j.optString("name", "");
-            aiAlertModel = j.optString("model", "");
-            aiAlertDetail = j.optString("detail", "");
-            aiAlertOpts = j.optString("opts", "");
-            aiAlertOptSig = j.optString("optsig", "");
-            aiAlertPickSeq = j.optLong("pick_seq", aiAlertPickSeq);
-            aiAlertSeq = j.optLong("seq", aiAlertSeq);
-            aiAlertCardSeq = System.currentTimeMillis(); // 驱动 UI 刷新
-            NavStore.aiMqttDiag = nowHms() + " 收到AI状态镜像 state=" + aiAlertState;
-        }
+        try {
+            JSONObject j = new JSONObject(json);
+            String t = j.optString("t", "");
+            if ("chat".equals(t)) {
+                onBoardChatStatic(j.optString("r", "system"), j.optString("x", ""));
+            } else if ("emo".equals(t)) {
+                onBoardEmotionStatic(j.optString("e", ""));
+            } else if ("aistate".equals(t)) {
+                aiAlertState = j.optInt("state", 0);
+                aiAlertPct = j.optInt("pct", 0);
+                aiAlertName = j.optString("name", "");
+                aiAlertModel = j.optString("model", "");
+                aiAlertDetail = j.optString("detail", "");
+                aiAlertOpts = j.optString("opts", "");
+                aiAlertOptSig = j.optString("optsig", "");
+                aiAlertPickSeq = j.optLong("pick_seq", aiAlertPickSeq);
+                aiAlertSeq = j.optLong("seq", aiAlertSeq);
+                aiAlertCardSeq = System.currentTimeMillis(); // 驱动 UI 刷新
+                NavStore.aiMqttDiag = nowHms() + " 收到AI状态镜像 state=" + aiAlertState;
+            }
+        } catch (Throwable ignored) {}
     }
 
     /** 远程点选：HTTP 不通（不在副屏网段）时走 MQTT 下行通道 */
