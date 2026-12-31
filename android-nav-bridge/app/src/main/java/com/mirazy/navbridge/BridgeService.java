@@ -254,6 +254,28 @@ public class BridgeService extends Service {
         }
     }
 
+    /** v3.38 / 固件 v41.68：手机显式唤醒副屏导航页（第一优先级，无条件解除回桌面锁存，可反复发起）。
+     *  副屏回到桌面后绝不自主弹回唤醒界面，必须等手机发起；BLE TYPE_UI cmd=6 直达，Wi-Fi /nav/wake 同步兜底，
+     *  不依赖 activeInstance 是否已就绪（服务冷启动时也能发出）。 */
+    public static boolean wakePanelNavStatic(Context c) {
+        try { ensureServiceAwake(c); } catch (Throwable ignored) {}
+        BridgeService s = activeInstance;
+        boolean sent = false;
+        if (s != null && s.bleClient != null && s.bleClient.isReady()) {
+            try { s.bleClient.sendUiCmd(6); sent = true; } catch (Throwable ignored) {}
+        }
+        // 无论 BLE 是否就绪、服务实例是否已创建，都用 Wi-Fi /nav/wake 异步兜底，手机发起始终为第一优先级
+        if (sAppCtxStatic != null || c != null) {
+            try {
+                new Thread(new Runnable() {
+                    @Override public void run() { httpGetBoardCodeStatic("/nav/wake"); }
+                }, "nav-wake").start();
+                sent = true;
+            } catch (Throwable ignored) {}
+        }
+        return sent;
+    }
+
     /** v3.34 收音机控制走蓝牙（手机负责指令、板子独立执行，无需同一 WiFi）；返回是否已发出。 */
     public static boolean sendRadioCmdStatic(Context c, int cmd, int arg) {
         try { ensureServiceAwake(c); } catch (Throwable ignored) {}
@@ -316,6 +338,7 @@ public class BridgeService extends Service {
         ensureServiceAwake(c);
         BridgeService s = activeInstance;
         if (s != null) s.enterSdkNavMode();
+        wakePanelNavStatic(c);
     }
 
     public void enterSdkNavMode() {
@@ -908,9 +931,10 @@ public class BridgeService extends Service {
                 return START_STICKY;
             }
 
-            // 默认与 ACTION_BEGIN_SESSION：开启导航会话
+            // 默认与 ACTION_BEGIN_SESSION：手机发起导航会话，第一优先级唤醒副屏导航页（可反复发起）
             ensureLoopsRunning();
             NavStore.navSessionActive = true;
+            wakePanelNavStatic(this);
         } catch (Throwable t) {
             NavStore.lastPushMsg = "服务异常: " + t.getClass().getSimpleName() + " " + t.getMessage();
         }
@@ -1723,7 +1747,18 @@ public class BridgeService extends Service {
             smoothTurn = mturn; smoothRoad = mroad; smoothHdg = mhdg;
             smoothEtaH = eh; smoothEtaM = em;
             smoothRemM = 0; smoothRemS = 0; smoothProgress = 0;
+            // v3.38/固件 v41.68：仅「上一轮导航已结束 → 手机新发起导航」这一次跃迁发显式唤醒(cmd=6 + /nav/wake)，
+            // BLE 与 Wi-Fi 双通道兜底；常驻导航心跳绝不重发，保证回桌面后板端不自主弹回、手机发起才是第一优先级。
+            boolean phoneNavWakeNow = mirrorStopSent;
             mirrorStopSent = false;
+            if (phoneNavWakeNow) {
+                if ("ble".equals(transport) && bleClient != null && bleClient.isReady()) {
+                    try { bleClient.sendUiCmd(6); } catch (Throwable ignored) {}
+                }
+                netExec.submit(new Runnable() {
+                    @Override public void run() { httpGetBoardCodeStatic("/nav/wake"); }
+                });
+            }
 
             JSONArray roadsNow = g_roadsCache != null ? g_roadsCache : new JSONArray();
             if ("ble".equals(transport)) {
@@ -2711,6 +2746,8 @@ public class BridgeService extends Service {
         int[] routeXY = {0, 0, 0, 120, 0, 250, 75, 250, 160, 250};
         int routePairs = routeXY.length / 2;
         boolean bleSent = false;
+        // 手机主动点「推周边3D立体地图」：第一优先级唤醒副屏导航页（可反复发起）
+        wakePanelNavStatic(sAppCtxStatic);
         if (bleClient != null && bleClient.isReady()) {
             try {
                 bleClient.sendMapScene(BleProtocol.packMapScene(rj));

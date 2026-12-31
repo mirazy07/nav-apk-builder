@@ -99,8 +99,7 @@ public final class FavoritePlaces {
     /** 保存或覆盖 15 米内同名地点；返回 null 表示成功，否则为错误提示。 */
     public static synchronized String save(Context c, String name, String addr, double lat, double lng) {
         String nm = name == null ? "" : name.trim();
-        if (nm.length() == 0) return "名称不能为空，请输入名称后再保存";
-        if (!RideTrackMath.valid(lat, lng)) return "坐标无效：请重新选好终点（或输入有效经纬度）后再收藏";
+        if (nm.length() == 0 || !RideTrackMath.valid(lat, lng)) return "名称或坐标无效";
         List<Place> old = load(c);
         Place existing = find(c, lat, lng);
         if (existing == null && old.size() >= MAX) return "最多保存 " + MAX + " 个常用目的地，请先删除不用的地点";

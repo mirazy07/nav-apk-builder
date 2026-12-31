@@ -23,7 +23,7 @@ public class BleProtocol {
     public static final byte TYPE_MUSIC_CMD = 0x15; // 副屏 -> 手机：播放控制 1=上一曲 2=播放/暂停 3=下一曲
     public static final byte TYPE_AREAS = 0x17;   // 手机 -> 副屏：水系/绿地/建筑多边形
     public static final byte TYPE_WEATHER = 0x18; // 手机 -> 副屏：完整天气/降水/AQI/预警
-    public static final byte TYPE_UI = 0x19;
+    public static final byte TYPE_UI = 0x19;   // 页面控制：0关天气 1开天气 2切子页 4开仪表 5关仪表 6=手机显式唤醒导航页(第一优先级，固件v41.67/v3.38)
     public static final byte TYPE_MEDIA_STATE = (byte) 0x1A; // 手机 -> 副屏：媒体进度/时长/音量
     public static final byte TYPE_BOARD_CFG = (byte) 0x1B;   // 手机 -> 副屏：显示配置（主题/亮度/北朝上/走过路线/图层）      // 手机 -> 副屏：页面控制（0关天气 1开天气 2切子页）
     public static final byte TYPE_PANEL_REQ = (byte) 0x20;   // 副屏 -> 手机：UTF-8 短指令 POI|关键词 / SEL|i / START|i|m / MODE|m
