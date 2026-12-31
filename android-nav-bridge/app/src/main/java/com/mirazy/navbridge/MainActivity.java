@@ -630,18 +630,6 @@ public class MainActivity extends Activity {
             }
         });
 
-        // v3.38/固件 v41.67 用户定稿：手机上任何唤醒功能都是第一优先级；
-        // 副屏回到桌面后不自主弹回，必须等手机发起才唤醒。
-        Button bWakeNav = mkBtn("唤醒副屏导航（手机第一优先级）", Color.rgb(22, 132, 232), 14);
-        bWakeNav.setLayoutParams(btnLp());
-        c3.addView(bWakeNav);
-        bWakeNav.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                boolean ok = BridgeService.wakePanelNavStatic(MainActivity.this);
-                Toast.makeText(MainActivity.this, ok ? "已向副屏发出导航唤醒（第一优先级）" : "已通过 Wi-Fi 向副屏发出导航唤醒", Toast.LENGTH_SHORT).show();
-            }
-        });
-
         LinearLayout quickRow = new LinearLayout(this);
         Button bPush3D = mkBtn("推周边3D立体地图", UiKit.ACCENT, 13);
         Button bOpenAi = mkBtn("副屏打开AI用量监控", UiKit.GREEN, 13);
